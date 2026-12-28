@@ -1,8 +1,9 @@
 import test from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { statSync, writeFileSync, readdirSync, readFileSync } from 'node:fs'
-import { checkDatabase, createBackupManager, DAY, dbFile, makeAudit, openDatabase } from '../server/storage.js'
+import { checkDatabase, initializeDatabase, createBackupManager, DAY, dbFile, makeAudit, openDatabase } from '../server/storage.js'
 import { server, temporary, install, cli, studioTask } from './server-helper.js'
 
 test('director plus admin secret required, audit avoids sensitive payloads, settings survive restore', async t => {
@@ -137,4 +138,33 @@ test('admin controls free-text intake and availability of the local model', asyn
   assert.equal((await config()).useModel, false)
   await guest('request', { text: 'Фото' })
   assert.equal((await director('state')).tasks.length, 1)
+})
+
+test('opening an older database preserves single assignments and the audit log', async t => {
+  const dir = temporary(t)
+  // initializeDatabase creates the v1 baseline. Insert a historical assignment
+  // before the migration normally run by openDatabase at startup.
+  initializeDatabase(dir, { adminDigest: 'a'.repeat(64) })
+  const legacy = new DatabaseSync(dbFile(dir))
+  legacy.exec(`
+    INSERT INTO users (name,login,hash,director,photo,video,active) VALUES ('Pilot','pilot','test',1,1,1,1);
+    INSERT INTO tasks (createdBy,photoId,videoId,data) VALUES (1,1,1,'{"title":"History","status":"done"}');
+    INSERT INTO audit (at,actor,action,detail) VALUES ('2010-01-01',1,'create','1');
+  `)
+  legacy.close()
+  const db = openDatabase(dir)
+  try {
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2)
+    const row = db.prepare('SELECT * FROM tasks').get()
+    assert.equal(row.photoId, 1)
+    assert.equal(row.videoId, 1)
+    assert.equal(row.secondPhoto, null)
+    assert.equal(row.secondVideo, null)
+    assert.equal(JSON.parse(row.data).title, 'History')
+    assert.equal(db.prepare('SELECT action FROM audit').get().action, 'create')
+    assert.throws(() => db.exec('UPDATE tasks SET secondPhoto=photoId'), /CHECK constraint/)
+    assert.throws(() => db.exec('UPDATE tasks SET secondVideo=132'), /FOREIGN KEY/)
+  } finally {
+    db.close()
+  }
 })

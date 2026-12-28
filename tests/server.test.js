@@ -1,9 +1,10 @@
 import test from 'node:test'
+import { request } from 'node:http'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { createApp } from '../server/app.js'
 import { digest } from '../server/security.js'
-import { server, temporary, install, employee, studioTask, staffPassword } from './server-helper.js'
+import { cli, server, temporary, install, employee, studioTask, staffPassword } from './server-helper.js'
 
 test('private by default, cookie isolation, CSRF, password rotation and session expiry', async t => {
   const { client, password, db, director } = await install(t)
@@ -209,4 +210,34 @@ test('demo seed is isolated, switching logins is explicit and fixtures cannot be
   assert.equal((await user('state')).me, null)
   await user('demo', { id: 1 })
   assert.equal((await user('state')).me.director, true)
+})
+
+test('production proxy validates Host and Origin before setting a secure session cookie', async t => {
+  const root = temporary(t)
+  const { password } = cli(root, 'init')
+  const origin = 'https://studio.example.org'
+  const { base } = await server(t, { dir: join(root, 'live'), origin })
+  function signIn(host, sender) {
+    return new Promise((resolve, reject) => {
+      const req = request(base + '/api/login', {
+        method: 'POST', headers: { Host: host, Origin: sender, 'Content-Type': 'application/json' }
+      }, response => {
+        response.resume()
+        response.on('end', () => resolve(response))
+      })
+      req.on('error', reject)
+      req.end(JSON.stringify({ login: 'director', password }))
+    })
+  }
+  assert.equal((await signIn('wrong.example.org', origin)).statusCode, 403)
+  assert.equal((await signIn('studio.example.org', 'http://studio.example.org')).statusCode, 403)
+  const response = await signIn('studio.example.org', origin)
+  assert.equal(response.statusCode, 200)
+  const [cookie] = response.headers['set-cookie']
+  assert.match(cookie, /^__Host-kadr=/)
+  assert.match(cookie, /; Secure/)
+  assert.match(cookie, /; HttpOnly/)
+  assert.match(cookie, /; Path=\//)
+  assert.doesNotMatch(cookie, /Domain=/)
+  assert.equal(response.headers['cache-control'], 'no-store')
 })
