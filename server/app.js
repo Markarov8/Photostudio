@@ -1,0 +1,143 @@
+import express from 'express'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ZodError } from 'zod'
+import { makeAudit, atomic, createBackupManager, dataPath, dbFile, initializeDatabase, openDatabase } from './storage.js'
+import { digest, fail, hashPassword, rateLimiter } from './security.js'
+import { createAccounts } from './users.js'
+import { createTasks } from './tasks.js'
+import { createNotifications } from './notifications.js'
+import { mountSystem } from './system.js'
+
+const dist = fileURLToPath(new URL('../dist/', import.meta.url))
+
+function webApp(origin, demo) {
+  const app = express()
+  app.disable('x-powered-by')
+  // Only enable this with a single trusted reverse proxy and no direct access.
+  if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1)
+  app.use((req, res, next) => {
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': [
+        "default-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:",
+        "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'"
+      ].join('; ')
+    })
+    const host = req.get('host')
+    if (!origin && !demo && !/^(?:localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/i.test(host)) fail(403, 'forbidden')
+    if (origin && new URL(origin).host !== host) fail(403, 'forbidden')
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      // No cross-origin CORS opt-in. Accept only same-origin JSON mutations,
+      // never legacy form posts or requests from sibling sites.
+      const sender = req.get('origin')
+      const expected = origin || req.protocol + '://' + host
+      if (sender && sender !== expected || ['cross-site', 'same-site'].includes(req.get('sec-fetch-site'))) {
+        fail(403, 'forbidden')
+      }
+      if (!req.is('application/json')) fail(415, 'invalid')
+    }
+    next()
+  })
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store')
+    next()
+  }, express.json({ limit: '48kb', inflate: false }))
+  return app
+}
+
+function serveAssets(app) {
+  app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }))
+  app.use(express.static(dist, { index: false, redirect: false }))
+  app.get('/{*path}', (_req, res) => res.sendFile(join(dist, 'index.html')))
+  app.use((error, _req, res, next) => {
+    if (res.headersSent) return next(error)
+    if (error instanceof ZodError) return res.status(400).json({ error: 'invalid' })
+    if (error.status >= 400 && error.status < 500) {
+      return res.status(error.status).json({ error: error.type ? 'invalid' : error.code || 'invalid' })
+    }
+    console.error('Request failed:', error.name, error.code || 'internal')
+    res.status(500).json({ error: 'internal' })
+  })
+}
+
+export async function createApp({
+  demo = false,
+  dir = dataPath(demo),
+  backupDir = process.env.BACKUP_DIR ? resolve(process.env.BACKUP_DIR, demo ? 'demo' : 'live') : join(dir, 'backups'),
+  origin = '',
+  send,
+  background = true
+} = {}) {
+  const app = webApp(origin, demo)
+  if (demo && !existsSync(dbFile(dir))) {
+    initializeDatabase(dir, { demo: true, adminDigest: digest('demo-admin') })
+  }
+  const db = openDatabase(dir, demo)
+  const audit = makeAudit(db)
+  const rate = rateLimiter()
+  const configRow = db.prepare('SELECT * FROM settings WHERE id=1')
+  const config = () => configRow.get()
+  const timeZone = () => config().timeZone
+  const backup = createBackupManager({ db, dir: backupDir, audit, interval: () => config().intervalDays })
+  const accounts = createAccounts({ db, audit, demo, rate, secure: origin.startsWith('https://') })
+  const tasks = createTasks({
+    db, audit, rate, timeZone, accounts, changed: (...args) => notifications.changed(...args)
+  })
+  const notifications = createNotifications({
+    db, allUsers: accounts.allUsers, allTasks: tasks.allTasks, timeZone, demo, send
+  })
+
+  if (demo && !accounts.allUsers().length) {
+    const { seed } = await import('./seed.js')
+    const hash = await hashPassword('demo-password')
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: timeZone() }).format(new Date())
+    atomic(db, () => seed({
+      createUser: values => accounts.createUser({ director: false, video: false, photo: false, ...values }, hash, true),
+      createTask: values => tasks.createTask(values, { fixture: true }), today
+    }))
+  }
+
+  app.use(accounts.identify)
+  app.get('/api/state', (req, res) => {
+    const base = { me: req.user || null, timeZone: timeZone(), demo }
+    if (!req.user) return res.json(base)
+    res.json({
+      ...base, users: accounts.allUsers(), tasks: tasks.allTasks(),
+      ...notifications.state(req.user, req.sessionId)
+    })
+  })
+  accounts.mountPublic(app)
+  tasks.mountPublic(app)
+  app.use('/api', accounts.requireAuth)
+  accounts.mountPrivate(app, tasks.releaseIneligible)
+  tasks.mountPrivate(app)
+  app.use('/api', notifications.routes)
+  mountSystem(app, { db, backup, audit, rate, config })
+  serveAssets(app)
+
+  async function maintain() {
+    try {
+      db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now())
+      await backup.tick()
+    } catch (error) {
+      console.error('Database maintenance failed:', error.code || error.name)
+    }
+  }
+
+  let timer
+  if (background) {
+    await maintain()
+    notifications.start()
+    timer = setInterval(maintain, 60 * 60 * 1000)
+    timer.unref()
+  }
+  async function close() {
+    clearInterval(timer)
+    await notifications.stop()
+    try { await backup.pending() } finally { db.close() }
+  }
+  return { app, close, db, notifications }
+}
