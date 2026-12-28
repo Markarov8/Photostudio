@@ -1,6 +1,14 @@
 const roles = ['photo', 'video']
-const available = (task, role) => task.status === 'open' && task[role] && !task[role + 'Id']
-const mine = (task, role, user) => task[role + 'Id'] === user.id
+// One person covers a role. A second member can join, gets reminders and
+// keeps that role covered even if the first member leaves.
+const members = (task, role) => task[role + 'Ids'] ?? (task[role + 'Id'] ? [task[role + 'Id']] : [])
+const available = (task, role) => task.status === 'open' && task[role] && members(task, role).length === 0
+const mine = (task, role, user) => members(task, role).includes(user.id)
+function teamChanged(before, task, role) {
+  const left = members(before, role)
+  const right = members(task, role)
+  return left.length !== right.length || left.some(id => !right.includes(id))
+}
 const canCover = (task, user) => roles.some(role => available(task, role) && user[role])
 const covered = task => task.status === 'open' && (task.photo || task.video)
   && !roles.some(role => available(task, role))
@@ -28,7 +36,7 @@ export function changeKind(before, task, user, pinned) {
   const details = ['title', 'date', 'time', 'location', 'photo', 'video', 'status', 'archive', 'clarified']
   if ((watched || canCover(task, user)) && details.some(key => task[key] !== before[key])) return 'changed'
   if (watched && ['contact', 'customer', 'kind', 'notes'].some(key => task[key] !== before[key])) return 'changed'
-  if ((pinned || user.director) && roles.some(role => task[role + 'Id'] !== before[role + 'Id'])) return 'changed'
+  if (watched && roles.some(role => teamChanged(before, task, role))) return 'changed'
 }
 
 export function reminderKind(task, user, pinned) {

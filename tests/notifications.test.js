@@ -116,6 +116,52 @@ test('new tasks and changes reach exactly the relevant accounts and survive reop
   assert.deepEqual(await kinds('video'), ['new'])
 })
 
+test('one photographer maintains coverage after a teammate leaves, only the last release calls for help', async t => {
+  const { request, kinds, tick } = await fixture(t)
+  const { id } = await request('director', 'tasks', { ...shoot, date: '2090-11-15', time: '10:00' })
+  const path = 'tasks/' + id + '/claim'
+  await request('photo', path, { role: 'photo', take: true })
+  const shared = await request('second', path, { role: 'photo', take: true })
+  assert.deepEqual(shared.photoIds, [2, 6])
+  assert.deepEqual(await kinds('director'), ['changed', 'covered', 'new'])
+  assert.deepEqual(await kinds('photo'), ['changed', 'new'])
+  assert.deepEqual(await kinds('both'), ['new'])
+  const remaining = await request('photo', path, { role: 'photo', take: false })
+  assert.deepEqual(remaining.photoIds, [6])
+  assert.deepEqual(await kinds('second'), ['changed', 'new'])
+  await tick(Date.parse('2090-11-15T06:00Z'))
+  assert.deepEqual(await kinds('second'), ['reminder', 'changed', 'new'])
+  assert.deepEqual(await kinds('both'), ['new'])
+  assert.deepEqual(await kinds('director'), ['changed', 'changed', 'covered', 'new'])
+  await request('second', path, { role: 'photo', take: false })
+  assert.equal((await kinds('photo'))[0], 'available')
+  assert.equal((await kinds('director'))[0], 'available')
+  assert.deepEqual(await kinds('both'), ['available', 'new'])
+})
+
+test('all four assignees receive assignment and reminders, removal and cancellation use the current team', async t => {
+  const { request, kinds, tick, restart } = await fixture(t)
+  const task = await request('director', 'tasks', { ...shoot, video: true, date: '2090-11-15', time: '10:00' })
+  const path = 'tasks/' + task.id
+  const shared = await request('director', path, {
+    photoIds: [2, 6], videoIds: [3, 4], updatedAt: task.updatedAt,
+  })
+  await restart()
+  await tick(Date.parse('2090-11-14T07:00Z'))
+  for (const login of ['photo', 'second', 'video', 'both']) {
+    assert.deepEqual(await kinds(login), ['reminder', 'assigned', 'new'])
+  }
+  const reduced = await request('director', path, { photoIds: [2], videoIds: [4], updatedAt: shared.updatedAt })
+  await tick(Date.parse('2090-11-15T06:00Z'))
+  await request('director', path, { status: 'cancelled', updatedAt: reduced.updatedAt })
+  for (const login of ['second', 'video']) {
+    assert.deepEqual(await kinds(login), ['unassigned', 'reminder', 'assigned', 'new'])
+  }
+  for (const login of ['photo', 'both']) {
+    assert.deepEqual(await kinds(login), ['cancelled', 'reminder', 'changed', 'reminder', 'assigned', 'new'])
+  }
+})
+
 test('reminders honor local time, role, pin, mute, cancellation and restart deduplication', async t => {
   const { request, state, kinds, restart, tick } = await fixture(t)
   await request('second', 'preferences', { ...preferences, channel: 'off' })
