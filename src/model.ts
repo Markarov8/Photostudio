@@ -1,3 +1,4 @@
+import {studioApi, type SyncStatus} from './offline'
 import {createContext, useContext} from 'react'
 
 export type Language='ru'|'en'
@@ -15,12 +16,13 @@ export type Task=Fields & {
 }
 export type Preferences={language:Language,channel:'push'|'inapp'|'off',reminders:boolean}
 export type State={
+  studioId:string,sessionExpiresAt:number,sync?:SyncStatus,
   me:User,allowRequests:boolean,users:User[],tasks:Task[],demo:boolean,timeZone:string,pins:number[],preferences:Preferences,
   notifications:{id:number,taskId:number,kind:string,createdAt:string,read:boolean}[],
   vapidKey:string,pushEnabled:boolean
 }
 export type Page='board'|'mine'|'calendar'|'history'|'team'
-export type Panel='create'|'details'|'edit'|'profile'|'settings'|'notifications'|'member'|'preview'|'filters'|'requestLink'|'dates'
+export type Panel='create'|'details'|'edit'|'profile'|'settings'|'notifications'|'member'|'preview'|'filters'|'requestLink'|'dates'|'sync'
 export type View={panel:Panel,id?:number}
 export type Stage='free'|'busy'|'processing'|'done'|'cancelled'
 export const stages:Stage[]=['free','busy','processing']
@@ -64,16 +66,11 @@ export function roles(u:User,t:Translate){
   return [u.director&&names(t).director,u.photo&&t('Фотограф','Photographer'),u.video&&t('Видеограф','Videographer')].filter(Boolean).join(' · ')
 }
 
-export async function api<T=unknown>(path:string,body?:object,key?:string):Promise<T>{
-  const res=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{
-    ...(body?{'Content-Type':'application/json'}:{}),...(key?{'x-admin-key':key}:{})
-  },body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)})
-  const data=await res.json()
-  if(!res.ok)throw new Error(data.error||'internal')
-  return data
-}
+export const api=studioApi
 export function errorText(error:unknown,t:Translate){
   const choices:Record<string,string>={
+    storage:t('Не удалось записать изменения. Проверьте свободное место.','Changes could not be saved. Check free space.'),
+    dependency:t('Сначала разрешите конфликт в очереди.','Resolve the conflict in the sync queue first.'),
     invalid:t('Проверьте значения полей.','Please check the fields.'),
     login:t('Неверные данные для входа.','Incorrect login or password.'),
     forbidden:t('Недостаточно прав или неверный ключ.','Access denied or invalid key.'),

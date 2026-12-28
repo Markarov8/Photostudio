@@ -405,3 +405,8 @@ iframe{border:0;display:block;box-shadow:0 5px 25px #0002;background:var(--surfa
 .liveAlert>button:first-child svg{color:var(--accent)}
 .liveAlert>button div{min-width:0}
 .liveAlert p{font-size:13px;font-weight:450;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.syncBar{display:flex;align-items:center;gap:12px;background:var(--blue-bg);color:var(--blue);border-radius:11px;padding:13px;font-size:13px;font-weight:550;margin-top:16px}
+.syncBar.conflict{color:var(--amber);background:var(--yellow-bg)}
+.syncBar .textBtn{align-self:center;flex:none;color:inherit;text-decoration:underline}
+.syncEntry{padding:14px 0;border-top:1px solid var(--line);gap:10px}
+@media(max-width:500px){.syncBar{flex-wrap:wrap;padding:10px;font-size:12px}.syncBar .textBtn{font-size:12px}}

@@ -166,7 +166,7 @@ test('manual creation, editing the cover, personal theme, English and notificati
   await d.getByLabel('Уведомления').selectOption('off')
   await expect(d.getByRole('checkbox')).toBeDisabled()
   await d.getByLabel('Язык').selectOption('en')
-  await expect(d.getByRole('heading')).toHaveText('Settings')
+  await expect(d.getByRole('heading',{level:2})).toHaveText('Settings')
   await page.reload()
   await expect(page.locator('h1')).toHaveText('Shoots')
   await expect(page.locator('html')).toHaveCSS('color-scheme','dark')
@@ -184,7 +184,7 @@ test('manual creation, editing the cover, personal theme, English and notificati
   await page.emulateMedia({colorScheme:'dark'})
   await expect(page.locator('html')).toHaveCSS('color-scheme','dark')
   await d.getByLabel('Language').selectOption('ru')
-  await expect(d.getByRole('heading')).toHaveText('Настройки')
+  await expect(d.getByRole('heading',{level:2})).toHaveText('Настройки')
 })
 
 test('real login, two devices, password rotation, restricted staff actions and deactivation',async({page,browser})=>{

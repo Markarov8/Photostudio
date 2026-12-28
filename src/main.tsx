@@ -10,6 +10,7 @@ import {Brand,Avatar,IconButton,CalendarGrid,Save} from './ui'
 import {Board,FilterDialog,DateDialog,initial} from './Board'
 import {Editor,Details,hint,example} from './Shoots'
 import {Team,Profile,Member,SettingsPanel,Alerts,RequestLink} from './Accounts'
+import {Queue,SyncBar} from './Sync'
 import {System} from './System'
 
 function Preview(){
@@ -38,10 +39,11 @@ function Preview(){
 function Standalone({request,language}:{request:boolean,language:()=>void}){
   const {t,l,data,run,busy}=useStudio()
   const [login,setLogin]=useState(''),[password,setPass]=useState(''),[text,setText]=useState(''),[sent,submit]=useState(0)
+  const realId=data.sync?.aliases[sent]||sent
   return <main className="standalone"><div className="panel stack">
     <div className="row"><Brand en={l==='en'}/><div className="grow"/><button className="outline small" onClick={language}>{l==='ru'?'English':'Русский'}</button></div>
-    {request?<><h2>{t('Заявка на съёмку','Request a shoot')}</h2>
-      {sent?<><div className="notice ok"><Check/>{t('Заявка отправлена','Request sent')} · #{sent}</div>
+    {request?<><SyncBar request/><h2>{t('Заявка на съёмку','Request a shoot')}</h2>
+      {sent?<><div className="notice ok"><Check/>{realId<0?t('В очереди · Отправим при подключении','Queued · Will send on reconnect'):t('Заявка отправлена','Request sent')+' · #'+realId}</div>
         <button className="outline" onClick={()=>{setText('');submit(0)}}>{t('Отправить ещё одну','Send another')}</button></>:
         data.allowRequests===false?<p>{t('Сейчас приём заявок закрыт.','Requests are currently closed.')}</p>:
         <form className="stack" onSubmit={e=>{e.preventDefault();run(async()=>submit((await api<{id:number}>('request',{text})).id))}}>
@@ -117,10 +119,12 @@ function Studio({view}:{view?:View}){
         <IconButton className={'bell'+(unread?' unread':'')} title={labels.notifications} onClick={()=>open('notifications')}><Bell/></IconButton>
         <button className="primary create" title={labels.create+' (N)'} aria-label={labels.create} onClick={()=>open('create')}><Plus/><span>{labels.create}</span></button>
       </header>
+      <SyncBar/>
       {!!pinned.length&&<div className="pins">{pinned.map(a=><button key={a.id} onClick={()=>open('details',a.id)}><Pin/>{titleOf(a,t)}</button>)}</div>}
       {page==='team'?<Team search={search}/>:<Board {...tools} search={search}/>}
     </main>
     <div key={String(panel)+String(view?.id)} className="portal">
+      {panel==='sync'&&<Queue/>}
       {panel==='create'&&<Editor date={date}/>}
       {panel==='edit'&&task&&<Editor task={task} date={date}/>}
       {panel==='details'&&task&&<Details a={task}/>}
@@ -193,8 +197,14 @@ function App(){
           history.replaceState(null,'','/')
         }
       }
+      const aliases=latest.sync?.aliases
+      if(aliases)setView(v=>v?.id&&aliases[v.id]?{...v,id:aliases[v.id]}:v)
       fail(false);setData(latest)
-    }catch{if(s===seq.current)fail(true)}
+    }catch(error){
+      if(s!==seq.current)return
+      if(error instanceof Error&&error.message==='expired')setData(undefined)
+      fail(true)
+    }
   },[open])
   useEffect(()=>{
     // Keep an infrequent reconciliation even when the stream is healthy.
@@ -228,15 +238,27 @@ function App(){
     refresh()
     const poll=()=>{if(!document.hidden&&!locked.current)refresh()}
     let ticks=0;const timer=setInterval(()=>{if(!connected.current||++ticks%6===0)poll()},5000)
+    const receive=(e:MessageEvent)=>{if(e.data?.type==='kadr-synced')poll()}
+    navigator.serviceWorker?.addEventListener('message',receive)
+    window.addEventListener('online',poll)
+    window.addEventListener('offline',poll)
     window.addEventListener('focus',poll)
     document.addEventListener('visibilitychange',poll)
     if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{})
-    return ()=>{clearInterval(timer);window.removeEventListener('focus',poll);document.removeEventListener('visibilitychange',poll)}
+    return ()=>{
+      clearInterval(timer)
+      navigator.serviceWorker?.removeEventListener('message',receive)
+      window.removeEventListener('focus',poll)
+      window.removeEventListener('online',poll)
+      window.removeEventListener('offline',poll)
+      document.removeEventListener('visibilitychange',poll)
+    }
   },[refresh])
   if(!data)return <div className="standalone"><Brand en={l==='en'}/>{offline&&<button onClick={refresh}>{t('Нет связи. Повторить','Offline. Retry')}</button>}</div>
   const value={data,l,t,theme,setTheme:themeTo,notify,busy,run,refresh,today:todayAt(data.timeZone),open,close}
   return <Context.Provider value={value}>
     {(isRequest||!data.me)?<Standalone request={isRequest} language={()=>setLanguage(l==='ru'?'en':'ru')}/>:isSystem?<System key={data.me.id}/>:<Studio key={data.me.id} view={view}/>}
+    {isRequest&&view?.panel==='sync'&&<Queue request/>}
     {alert&&!view&&data.me&&<div className="liveAlert" aria-live="polite">
       <button onClick={()=>{open('details',alert.taskId);setAlert(undefined);run(()=>api('read',{id:alert.id}))}}>
         <Bell/><div><strong>{alert.kind==='new'?names(t).create:t('Уведомление','Notification')}</strong>

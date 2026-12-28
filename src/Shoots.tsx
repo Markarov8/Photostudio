@@ -18,7 +18,7 @@ export function Editor({task,date}:{task?:Task,date:string}){
   const [values,set]=useState<Fields>(()=>task?Object.fromEntries(Object.keys(empty).map(k=>[k,task[k as keyof Fields]])) as Fields:{...empty,date})
   const [mode,setMode]=useState('form'),[text,setText]=useState('')
   const [archive,setArchive]=useState(task?.archive||'')
-  const [revision]=useState(task?.updatedAt)
+  const [original]=useState(task)
   const [showCovers,toggle]=useState(!!values.cover)
   const missing:string[]=detailKeys.filter(key=>!values[key].trim())
   if(!values.photo&&!values.video)missing.push('media')
@@ -35,7 +35,9 @@ export function Editor({task,date}:{task?:Task,date:string}){
     }
     run(async()=>{
       const payload={...values,clarified:!!missing.length&&values.clarified}
-      const saved=await api<Task>(task?'tasks/'+task.id:'tasks',task?{...payload,archive:archive.trim(),updatedAt:revision}:payload)
+      const patch=Object.fromEntries(Object.entries({...payload,archive:archive.trim()})
+        .filter(([k,v])=>original?.[k as keyof Task]!==v))
+      const saved=await api<Task>(task?'tasks/'+task.id:'tasks',task?{...patch,updatedAt:original?.updatedAt}:payload)
       open('details',saved.id)
     },task?t('Изменения сохранены','Changes saved'):t('Съёмка создана','Shoot created'))
   }
@@ -120,7 +122,7 @@ export function Details({a}:{a:Task}){
     return run(()=>api('tasks/'+a.id,{...part,updatedAt:a.updatedAt}),t('Сохранено','Saved'))
   }
   const status=stage(a)
-  return <Dialog title={labels.details+' #'+a.id}>
+  return <Dialog title={labels.details+(a.id<0?t(' · На устройстве',' · Local'):' #'+a.id)}>
     <div className="stack">
       <div className="row"><StageLabel value={status}/><div className="grow"/><PinButton a={a}/>
         {edit&&<button className="outline small" onClick={()=>open('edit',a.id)}><Pencil/>{t('Изменить','Edit')}</button>}</div>
