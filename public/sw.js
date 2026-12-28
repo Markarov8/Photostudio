@@ -1,3 +1,49 @@
+// The production build injects only public, versioned files. In the Vite dev
+// server this manifest is absent, so the worker leaves hot reload untouched.
+if (self.__KADR_STATIC) {
+  const { name, files } = self.__KADR_STATIC
+  const routes = new Set(['/', '/index.html', '/request', '/request/', '/system', '/system/'])
+  self.addEventListener('install', event => event.waitUntil((async () => {
+    const cache = await caches.open(name)
+    // Atomic, integrity-checked installation prevents mixing two deployments
+    // or accidentally storing an HTML fallback where a script should be.
+    await cache.addAll(Object.entries(files).map(([path, integrity]) =>
+      new Request(path, { cache: 'reload', redirect: 'error', integrity })))
+    await self.skipWaiting()
+  })()))
+  self.addEventListener('activate', event => event.waitUntil((async () => {
+    const old = (await caches.keys()).filter(key => key.startsWith('kadr-static-') && key !== name)
+    await Promise.all(old.map(key => caches.delete(key)))
+    await self.clients.claim()
+  })()))
+
+  async function loadPage(request) {
+    // Serve a fresh entry point when online. Don't wait for the OS network
+    // timeout if the phone is on Wi-Fi but the studio server is unreachable.
+    if (self.navigator.onLine !== false) {
+      try {
+        const response = await fetch(request, { cache: 'no-cache', signal: AbortSignal.timeout(2200) })
+        if (response.status < 500) return response
+      } catch { /* fall through to the installed shell */ }
+    }
+    return (await caches.match('/index.html', { cacheName: name })) || Response.error()
+  }
+
+  self.addEventListener('fetch', event => {
+    const request = event.request
+    if (request.method !== 'GET') return
+    const url = new URL(request.url)
+    if (url.origin !== self.location.origin) return
+    if (request.mode === 'navigate' && routes.has(url.pathname)) {
+      event.respondWith(loadPage(request))
+    } else if (Object.hasOwn(files, url.pathname)) {
+      event.respondWith(caches.match(url.pathname, { cacheName: name }).then(hit => hit || fetch(request)))
+    }
+    // All API routes, especially authenticated JSON and live streams, bypass
+    // this worker and Cache Storage completely.
+  })
+}
+
 const messages = {
   ru: {
     new: 'Новая заявка на съёмку',
@@ -25,7 +71,6 @@ const messages = {
   },
 }
 
-// Intentionally no fetch handler. Private API responses must not be cached.
 self.addEventListener('push', event => {
   const { taskId, kind, language, pinned } = event.data.json()
   if (!Number.isSafeInteger(taskId) || taskId < 1) return
