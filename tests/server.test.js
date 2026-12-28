@@ -9,7 +9,7 @@ test('private by default, cookie isolation, CSRF, password rotation and session 
   const { client, password, db, director } = await install(t)
   const browser = client()
   const state = await browser('state')
-  assert.deepEqual(state, { me: null, demo: false, timeZone: 'Europe/Moscow' })
+  assert.deepEqual(state, { me: null, demo: false, timeZone: 'Europe/Moscow', allowRequests: true })
   for (const [path, body] of [
     ['tasks', studioTask], ['system'], ['parse', { text: 'event' }], ['demo', { id: 1 }],
     ['users', {}], ['preferences', {}], ['password', {}], ['pins', {}]
@@ -60,16 +60,34 @@ test('conflicting claims, staff permissions and complete shoot lifecycle with ar
   const takePhoto = { role: 'photo', take: true }
   await v.call(path + '/claim', takePhoto, 403)
   await p2.call(path, { updatedAt: task.updatedAt, title: 'Tampered' }, 403)
-  const claims = await Promise.all([p1, p2].map(p => p.call(path + '/claim', takePhoto, null)))
+  const candidates = [p1, p2, dual]
+  const claims = await Promise.all(candidates.map(p => p.call(path + '/claim', takePhoto, null)))
   assert.equal(claims.filter(result => result.error === 'taken').length, 1)
-  const winner = claims.find(result => !!result.photoId)
-  assert.ok(winner)
-  const [owner, other] = p1.id === winner.photoId ? [p1, p2] : [p2, p1]
+  const full = claims.find(result => result.photoIds?.length === 2)
+  assert.ok(full)
+  assert.equal(full.photoId, full.photoIds[0])
+  const [first, second] = full.photoIds.map(id => candidates.find(p => p.id === id))
+  assert.notEqual(first.id, second.id)
+  await first.call(path + '/claim', takePhoto, 409)
+  await second.call(path + '/claim', takePhoto, 409)
+  await second.call(path, { updatedAt: full.updatedAt, photo: false }, 403)
+  await second.call(path, { updatedAt: full.updatedAt, photoIds: [first.id] }, 403)
+  const modified = await second.call(path, { updatedAt: full.updatedAt, location: 'Зал 2' })
+  assert.equal(modified.location, 'Зал 2')
+  const [owner, other] = second === dual ? [first, second] : [second, first]
+  const winner = await other.call(path + '/claim', { role: 'photo', take: false })
+  assert.equal(winner.photoId, owner.id)
+  assert.deepEqual(winner.photoIds, [owner.id])
+  await owner.call(path + '/claim', takePhoto, 409)
   await other.call(path + '/claim', { role: 'photo', take: false }, 403)
   await owner.call(path, { updatedAt: winner.updatedAt, photoId: other.id }, 403)
   await director(path, { updatedAt: task.updatedAt, archive: '' }, 409)
   await director(path, { updatedAt: winner.updatedAt, status: 'processing' }, 400)
   await director(path, { updatedAt: winner.updatedAt, videoId: p1.id }, 400)
+  for (const invalid of [{ photoIds: [p1.id, p1.id] }, { photoIds: [p1.id, p2.id, dual.id] },
+    { photoIds: [p1.id], photoId: p2.id }, { photoIds: [p1.id, v.id] }, { videoIds: [dual.id, 9999] }]) {
+    await director(path, { updatedAt: winner.updatedAt, ...invalid }, 400)
+  }
   const assigned = await v.call(path + '/claim', { role: 'video', take: true })
   await v.call(path, { updatedAt: assigned.updatedAt, photo: false }, 403)
   const edited = await owner.call(path, { updatedAt: assigned.updatedAt, notes: 'Готовим кадры' })
@@ -98,15 +116,22 @@ test('conflicting claims, staff permissions and complete shoot lifecycle with ar
   assert.equal(both.videoId, dual.id)
   const released = await dual.call(route + '/claim', { role: 'video', take: false })
   assert.equal(released.videoId, null)
-  const reassigned = await director(route, { updatedAt: released.updatedAt, videoId: v.id })
+  const remaining = p1 === owner ? p2 : p1
+  const reassigned = await director(route, {
+    updatedAt: released.updatedAt, videoIds: [v.id, dual.id], photoIds: [dual.id, remaining.id]
+  })
   assert.equal(reassigned.videoId, v.id)
-  await director('users/' + dual.id, { ...dual.profile, photo: false })
+  assert.deepEqual(reassigned.videoIds, [v.id, dual.id])
+  assert.deepEqual(reassigned.photoIds, [dual.id, remaining.id])
+  await director('users/' + dual.id, { ...dual.profile, photo: false, active: false })
   const open = (await director('state')).tasks.find(entry => entry.id === another.id)
-  assert.equal(open.photoId, null)
+  assert.equal(open.photoId, remaining.id)
+  assert.deepEqual(open.photoIds, [remaining.id])
+  assert.deepEqual(open.videoIds, [v.id])
   assert.equal(open.videoId, v.id)
   const cancelled = await director(route, { updatedAt: open.updatedAt, status: 'cancelled' })
   assert.equal(cancelled.status, 'cancelled')
-  await other.call(route + '/claim', takePhoto, 409)
+  await remaining.call(route + '/claim', takePhoto, 409)
 })
 
 test('account administration, revocation and no self-lockout', async t => {

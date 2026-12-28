@@ -108,3 +108,33 @@ test('CLI resets the director account and invalidates existing keys and devices'
   await director('system', undefined, 403, { 'x-admin-key': key })
   await director('system', undefined, 200, { 'x-admin-key': reset.key })
 })
+
+test('admin controls free-text intake and availability of the local model', async t => {
+  const prior = process.env.OLLAMA_MODEL
+  t.after(() => {
+    if (prior === undefined) delete process.env.OLLAMA_MODEL
+    else process.env.OLLAMA_MODEL = prior
+  })
+  delete process.env.OLLAMA_MODEL
+  const { director, key, client } = await install(t)
+  const guest = client()
+  const headers = { 'x-admin-key': key }
+  const base = { intervalDays: 14, timeZone: 'UTC' }
+  const config = () => director('system', undefined, 200, headers)
+  assert.equal((await config()).allowRequests, true)
+  assert.equal((await config()).modelAvailable, false)
+  assert.equal((await config()).useModel, false)
+  await director('system', { ...base, useModel: true }, 400, headers)
+  await director('system', { ...base, allowRequests: false }, 200, headers)
+  assert.equal((await guest('state')).allowRequests, false)
+  await guest('request', { text: 'Фото' }, 403)
+  assert.deepEqual((await director('state')).tasks, [])
+  assert.equal((await director('parse', { text: 'Фото' })).photo, true)
+  process.env.OLLAMA_MODEL = 'local-test'
+  assert.equal((await config()).modelAvailable, true)
+  assert.equal((await config()).useModel, true)
+  await director('system', { ...base, allowRequests: true, useModel: false }, 200, headers)
+  assert.equal((await config()).useModel, false)
+  await guest('request', { text: 'Фото' })
+  assert.equal((await director('state')).tasks.length, 1)
+})

@@ -23,6 +23,7 @@ const create = fields.extend({
   cover: z.enum(['', 'campus', 'stage', 'lecture', 'sport', 'studio', 'conference']).default('')
 })
 const assignment = z.int().positive().nullable()
+const team = z.array(z.int().positive()).max(2).refine(ids => new Set(ids).size === ids.length)
 const patch = fields.extend({
   clarified: z.boolean(),
   cover: create.shape.cover.removeDefault(),
@@ -33,46 +34,71 @@ const patch = fields.extend({
   })]),
   status: z.enum(['open', 'processing', 'done', 'cancelled']),
   photoId: assignment,
-  videoId: assignment
+  videoId: assignment,
+  photoIds: team,
+  videoIds: team
 }).partial().extend({ updatedAt: z.iso.datetime() })
 
 const claim = z.strictObject({ role: z.enum(media), take: z.boolean() })
 const request = z.strictObject({ text: z.string().trim().min(1).max(5000) })
 
-function deserialize({ data, ...columns }) {
+function deserialize({ data, secondPhoto, secondVideo, ...columns }) {
   const values = JSON.parse(data)
   const missing = required.filter(key => !values[key])
   if (!values.photo && !values.video) missing.push('media')
-  return { ...columns, ...values, missing }
-}
-
-function serialize({ id, photoId, videoId, createdBy, missing, ...values }) {
-  return JSON.stringify(values)
-}
-
-function validateAssignments(before, after, actor, users) {
-  for (const role of media) {
-    const key = role + 'Id'
-    if (!after[role]) after[key] = null
-    if (after[key] !== before[key] && !actor.director && before[key] !== actor.id) fail(403, 'forbidden')
-    if (after.status === 'processing' || after.status === 'done') {
-      if (after[role] && !after[key] || !after.photo && !after.video) fail(400, 'invalid')
-      if (before.status !== 'open' && (after[key] !== before[key] || after[role] !== before[role])) fail(409, 'conflict')
-    }
-    if (!after[key]) continue
-    const owner = users.find(user => user.id === after[key])
-    // Keep historical assignments even when a team member no longer shoots.
-    if ((after[key] !== before[key] || after.status === 'open') && (!owner?.active || !owner[role])) {
-      if (after[key] !== before[key]) fail(400, 'invalid')
-      after[key] = null
-    }
+  return {
+    ...columns, ...values, missing,
+    photoIds: [columns.photoId, secondPhoto].filter(Boolean),
+    videoIds: [columns.videoId, secondVideo].filter(Boolean)
   }
 }
 
-export function createTasks({ db, audit, rate, timeZone, accounts, changed }) {
+function serialize({ id, photoId, videoId, photoIds, videoIds, createdBy, missing, ...values }) {
+  // Old clients and seed fixtures may still supply a single performer.
+  const [firstPhoto = null, secondPhoto = null] = photoIds ?? [photoId]
+  const [firstVideo = null, secondVideo = null] = videoIds ?? [videoId]
+  return [firstPhoto, firstVideo, secondPhoto, secondVideo, JSON.stringify(values)]
+}
+
+function applyEdits(before, edits, actor, users) {
+  if (!actor.director && ![before.createdBy, ...before.photoIds, ...before.videoIds].includes(actor.id)) {
+    fail(403, 'forbidden')
+  }
+  const after = { ...before, ...edits }
+  for (const role of media) {
+    const key = role + 'Ids'
+    const single = edits[role + 'Id']
+    if (single !== undefined || edits[key] !== undefined) {
+      if (!actor.director) fail(403, 'forbidden')
+      if (single !== undefined && edits[key] !== undefined) fail(400, 'invalid')
+      if (single !== undefined) after[key] = single === null ? [] : [single]
+      if (!after[role] && after[key].length) fail(400, 'invalid')
+    }
+    if (!after[role]) {
+      if (!actor.director && before[key].some(id => id !== actor.id)) fail(403, 'forbidden')
+      after[key] = []
+    }
+    if (after.status === 'processing' || after.status === 'done') {
+      if ((after[role] && !after[key].length) || (!after.photo && !after.video)) fail(400, 'invalid')
+      if (before.status !== 'open' && (after[key].join() !== before[key].join() || after[role] !== before[role])) {
+        fail(409, 'conflict')
+      }
+    }
+    // Preserve historical credits. Reopening releases inactive members.
+    after[key] = after[key].filter(id => {
+      const owner = users.find(user => user.id === id)
+      if (owner?.active && owner[role]) return true
+      if (!before[key].includes(id)) fail(400, 'invalid')
+      return after.status !== 'open'
+    })
+  }
+  return after
+}
+
+export function createTasks({ db, audit, rate, config, accounts, changed }) {
   const select = db.prepare('SELECT * FROM tasks WHERE id=?')
-  const insert = db.prepare('INSERT INTO tasks(createdBy,photoId,videoId,data) VALUES(?,?,?,?)')
-  const update = db.prepare('UPDATE tasks SET photoId=?,videoId=?,data=? WHERE id=?')
+  const insert = db.prepare('INSERT INTO tasks(createdBy,photoId,videoId,secondPhoto,secondVideo,data) VALUES(?,?,?,?,?,?)')
+  const update = db.prepare('UPDATE tasks SET photoId=?,videoId=?,secondPhoto=?,secondVideo=?,data=? WHERE id=?')
   const allTasks = () => db.prepare('SELECT * FROM tasks ORDER BY id DESC').all().map(deserialize)
 
   function lookup(id) {
@@ -89,7 +115,7 @@ export function createTasks({ db, audit, rate, timeZone, accounts, changed }) {
       status: 'open', archive: '', source: 'staff', createdBy: 1, photoId: null,
       videoId: null, ...input, createdAt: input.createdAt || now, updatedAt: input.updatedAt || now
     }
-    const { lastInsertRowid: id } = insert.run(task.createdBy, task.photoId, task.videoId, serialize(task))
+    const { lastInsertRowid: id } = insert.run(task.createdBy, ...serialize(task))
     audit(task.createdBy, task.source === 'request' ? 'request' : 'create', id)
     if (!fixture || task.status === 'open') changed(null, lookup(id), task.createdBy)
     return id
@@ -99,7 +125,7 @@ export function createTasks({ db, audit, rate, timeZone, accounts, changed }) {
     // ISO times also serve as revision tokens, including two saves within one millisecond.
     const next = Math.max(Date.now(), Date.parse(before.updatedAt) + 1)
     values.updatedAt = new Date(next).toISOString()
-    update.run(values.photoId, values.videoId, serialize(values), before.id)
+    update.run(...serialize(values), before.id)
     const result = lookup(before.id)
     audit(actor, action, result.id)
     changed(before, result, actor)
@@ -111,10 +137,12 @@ export function createTasks({ db, audit, rate, timeZone, accounts, changed }) {
       if (task.status !== 'open') continue
       const updated = { ...task }
       for (const role of media) {
-        const key = role + 'Id'
-        if (task[key] === user.id && (!user.active || !user[role])) updated[key] = null
+        const key = role + 'Ids'
+        if (!user.active || !user[role]) updated[key] = task[key].filter(id => id !== user.id)
       }
-      if (updated.videoId !== task.videoId || updated.photoId !== task.photoId) save(task, updated, actor, 'release')
+      if (updated.videoIds.length !== task.videoIds.length || updated.photoIds.length !== task.photoIds.length) {
+        save(task, updated, actor, 'release')
+      }
     }
   }
 
@@ -123,13 +151,16 @@ export function createTasks({ db, audit, rate, timeZone, accounts, changed }) {
     const { text } = request.parse(req.body)
     // Parser output is untrusted. Never accept status, archive links, IDs, or
     // privilege fields from a model, even if a future adapter returns them.
-    return fields.parse(await parseRequest(text, { timeZone: timeZone() }))
+    const { timeZone, useModel } = config()
+    return fields.parse(await parseRequest(text, { timeZone, model: useModel ? process.env.OLLAMA_MODEL : '' }))
   }
 
   function mountPublic(app) {
     app.post('/api/request', async (req, res) => {
+      if (!config().allowRequests) fail(403, 'forbidden')
       rate('requests:' + req.ip, 12, 60000)
       const values = await parse(req)
+      if (!config().allowRequests) fail(403, 'forbidden')
       const id = atomic(db, () => createTask({ ...values, source: 'request', createdBy: null }))
       res.json({ id })
     })
@@ -154,11 +185,8 @@ export function createTasks({ db, audit, rate, timeZone, accounts, changed }) {
       const actor = req.user
       const result = atomic(db, () => {
         const before = lookup(id)
-        if (!actor.director && (edits.photoId !== undefined || edits.videoId !== undefined ||
-            ![before.createdBy, before.photoId, before.videoId].includes(actor.id))) fail(403, 'forbidden')
         if (edits.updatedAt !== before.updatedAt) fail(409, 'conflict')
-        const after = { ...before, ...edits }
-        validateAssignments(before, after, actor, accounts.allUsers())
+        const after = applyEdits(before, edits, actor, accounts.allUsers())
         return save(before, after, actor.id, 'update')
       })
       res.json(result)
@@ -167,15 +195,16 @@ export function createTasks({ db, audit, rate, timeZone, accounts, changed }) {
     app.post('/api/tasks/:id/claim', (req, res) => {
       const id = positiveId(req.params.id)
       const { role, take } = claim.parse(req.body)
-      const key = role + 'Id'
+      const key = role + 'Ids'
       const actor = req.user
       const result = atomic(db, () => {
         const task = lookup(id)
         if (!task[role] || !actor[role]) fail(403, 'forbidden')
         if (task.status !== 'open') fail(409, 'conflict')
-        if (take && task[key]) fail(409, 'taken')
-        if (!take && task[key] !== actor.id) fail(403, 'forbidden')
-        const after = { ...task, [key]: take ? actor.id : null }
+        const ids = task[key]
+        if (take && (ids.length >= 2 || ids.includes(actor.id))) fail(409, 'taken')
+        if (!take && !ids.includes(actor.id)) fail(403, 'forbidden')
+        const after = { ...task, [key]: take ? [...ids, actor.id] : ids.filter(id => id !== actor.id) }
         return save(task, after, actor.id, take ? 'claim' : 'release')
       })
       res.json(result)

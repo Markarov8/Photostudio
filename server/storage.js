@@ -22,7 +22,7 @@ export function checkDatabase(file) {
   try {
     if (snapshot.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok' ||
         snapshot.prepare('PRAGMA foreign_key_check').get() ||
-        snapshot.prepare('PRAGMA user_version').get().user_version !== 1) {
+        ![1, 2].includes(snapshot.prepare('PRAGMA user_version').get().user_version)) {
       throw new Error('Invalid database')
     }
   } finally {
@@ -155,11 +155,24 @@ export function openDatabase(dir, demo = false) {
   if (!existsSync(file)) throw new Error('Database missing. Run node server/cli.js init on first install.')
   const db = new DatabaseSync(file)
   try {
-    if (db.prepare('PRAGMA user_version').get().user_version !== 1 ||
+    const version = db.prepare('PRAGMA user_version').get().user_version
+    if (![1, 2].includes(version) ||
         db.prepare('SELECT demo FROM settings').get()?.demo !== +demo) {
       throw new Error('Wrong database version or mode')
     }
     db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;')
+    if (version === 1) {
+      // Preserve first assignees and history when opening an older snapshot.
+      atomic(db, () => db.exec(`
+        ALTER TABLE tasks ADD COLUMN secondPhoto INTEGER REFERENCES users(id)
+          CHECK(secondPhoto IS NULL OR (photoId IS NOT NULL AND secondPhoto != photoId));
+        ALTER TABLE tasks ADD COLUMN secondVideo INTEGER REFERENCES users(id)
+          CHECK(secondVideo IS NULL OR (videoId IS NOT NULL AND secondVideo != videoId));
+        ALTER TABLE settings ADD COLUMN allowRequests INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE settings ADD COLUMN useModel INTEGER NOT NULL DEFAULT 1;
+        PRAGMA user_version = 2;
+      `))
+    }
     return db
   } catch (error) {
     db.close()

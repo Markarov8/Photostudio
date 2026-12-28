@@ -5,6 +5,8 @@ import { atomic } from './storage.js'
 import { digest, fail } from './security.js'
 
 const settings = z.strictObject({
+  allowRequests: z.boolean().optional(),
+  useModel: z.boolean().optional(),
   intervalDays: z.int().min(1).max(365),
   timeZone: z.string().max(80).refine(zone => {
     try {
@@ -26,10 +28,10 @@ export function mountSystem(app, { db, backup, audit, rate, config }) {
     next()
   })
   app.get('/api/system', (_req, res) => {
-    const { intervalDays, timeZone } = config()
+    const { intervalDays, timeZone, allowRequests, useModel, modelAvailable } = config()
     const files = backup.list()
     res.json({
-      intervalDays, timeZone,
+      intervalDays, timeZone, allowRequests, useModel, modelAvailable,
       lastBackup: files.length ? new Date(files[0].at).toISOString() : null,
       backups: files.map(snapshot => snapshot.name),
       audit: db.prepare('SELECT at, actor, action, detail FROM audit ORDER BY id DESC LIMIT 200').all()
@@ -37,10 +39,14 @@ export function mountSystem(app, { db, backup, audit, rate, config }) {
   })
 
   app.post('/api/system', (req, res) => {
-    const { intervalDays, timeZone } = settings.parse(req.body)
+    const { intervalDays, timeZone, allowRequests, useModel } = settings.parse(req.body)
+    if (useModel && !config().modelAvailable) fail(400, 'invalid')
     atomic(db, () => {
-      db.prepare('UPDATE settings SET intervalDays=?,timeZone=?').run(intervalDays, timeZone)
-      audit(req.user.id, 'system', intervalDays + ' / ' + timeZone)
+      db.prepare(`UPDATE settings SET intervalDays=?,timeZone=?,
+        allowRequests=COALESCE(?,allowRequests),useModel=COALESCE(?,useModel)`)
+        .run(intervalDays, timeZone, allowRequests === undefined ? null : +allowRequests, useModel === undefined ? null : +useModel)
+      const current = config()
+      audit(req.user.id, 'system', [intervalDays, timeZone, +current.allowRequests, +current.useModel].join(' / '))
     })
     res.json({ ok: true })
   })

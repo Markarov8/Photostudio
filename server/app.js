@@ -83,12 +83,16 @@ export async function createApp({
   const audit = makeAudit(db)
   const rate = rateLimiter()
   const configRow = db.prepare('SELECT * FROM settings WHERE id=1')
-  const config = () => configRow.get()
+  function config() {
+    const row = configRow.get()
+    const modelAvailable = !!process.env.OLLAMA_MODEL?.trim()
+    return { ...row, modelAvailable, allowRequests: !!row.allowRequests, useModel: modelAvailable && !!row.useModel }
+  }
   const timeZone = () => config().timeZone
   const backup = createBackupManager({ db, dir: backupDir, audit, interval: () => config().intervalDays })
   const accounts = createAccounts({ db, audit, demo, rate, secure: origin.startsWith('https://') })
   const tasks = createTasks({
-    db, audit, rate, timeZone, accounts, changed: (...args) => notifications.changed(...args)
+    db, audit, rate, config, accounts, changed: (...args) => notifications.changed(...args)
   })
   const notifications = createNotifications({
     db, allUsers: accounts.allUsers, allTasks: tasks.allTasks, timeZone, demo, send
@@ -106,7 +110,7 @@ export async function createApp({
 
   app.use(accounts.identify)
   app.get('/api/state', (req, res) => {
-    const base = { me: req.user || null, timeZone: timeZone(), demo }
+    const base = { me: req.user || null, timeZone: timeZone(), demo, allowRequests: config().allowRequests }
     if (!req.user) return res.json(base)
     res.json({
       ...base, users: accounts.allUsers(), tasks: tasks.allTasks(),
