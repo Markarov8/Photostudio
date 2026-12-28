@@ -7,16 +7,24 @@ import type { State, Task, User } from '../src/model'
 async function studio(request: APIRequestContext) {
   const initial = await request.get('/api/state')
   expect(initial.ok()).toBe(true)
-  const { me, users } = await initial.json() as State
+  const { me, users } = (await initial.json()) as State
   expect(me.director).toBe(true)
-  const team = Object.fromEntries(users.map(user => [user.login, user]))
+  const team = Object.fromEntries(users.map((user) => [user.login, user]))
   async function create(photo: boolean, video: boolean): Promise<Task> {
-    const response = await request.post('/api/tasks', { data: {
-      title: 'Вручение дипломов ' + randomUUID().slice(0, 8),
-      date: '2090-05-10', time: '09:00', photo, video,
-      location: 'Актовый зал', customer: 'Деканат', contact: 'faculty@example.org',
-      kind: 'report', notes: '',
-    } })
+    const response = await request.post('/api/tasks', {
+      data: {
+        title: 'Вручение дипломов ' + randomUUID().slice(0, 8),
+        date: '2090-05-10',
+        time: '09:00',
+        photo,
+        video,
+        location: 'Актовый зал',
+        customer: 'Деканат',
+        contact: 'faculty@example.org',
+        kind: 'report',
+        notes: '',
+      },
+    })
     expect(response.ok()).toBe(true)
     return response.json()
   }
@@ -44,16 +52,26 @@ async function details(page: Page, task: Task) {
   await expect(panel.getByRole('heading', { name: task.title })).toBeVisible()
   const slot = (name: string) => panel.locator('.slot').filter({ has: page.getByText(name, { exact: true }) })
   return {
-    panel, photo: slot('Фото'), video: slot('Видео'),
+    panel,
+    photo: slot('Фото'),
+    video: slot('Видео'),
     close: () => panel.getByRole('button', { name: 'Закрыть' }).click(),
   }
 }
 
-test('an idle photographer receives only matching alerts and pinned tasks survive reading and reload', async ({ request, page }) => {
+test('an idle photographer receives only matching alerts and pinned tasks survive reading and reload', async ({
+  request,
+  page,
+}) => {
   const { team, create } = await studio(request)
-  const connected = () => page.waitForResponse(response =>
-    response.url().endsWith('/api/events') && response.ok() &&
-    response.headers()['content-type']?.includes('text/event-stream'), { timeout: 5000 })
+  const connected = () =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/events') &&
+        response.ok() &&
+        response.headers()['content-type']?.includes('text/event-stream'),
+      { timeout: 5000 },
+    )
   const directorStream = connected()
   await page.goto('/')
   await directorStream
@@ -71,7 +89,7 @@ test('an idle photographer receives only matching alerts and pinned tasks surviv
   await expect(entry).toContainText('Новая съёмка')
   await expect(panel.getByText(movie.title, { exact: true })).toHaveCount(0)
 
-  const read = page.waitForResponse(response => response.url().endsWith('/api/read'))
+  const read = page.waitForResponse((response) => response.url().endsWith('/api/read'))
   await entry.click()
   expect((await read).ok()).toBe(true)
   const shoot = await details(page, still)
@@ -107,7 +125,7 @@ test('an idle photographer receives only matching alerts and pinned tasks surviv
 test('a videographer receives alerts by polling if a proxy blocks the event stream', async ({ request, page }) => {
   const { team, create } = await studio(request)
   let blocked = 0
-  await page.route('**/api/events', route => {
+  await page.route('**/api/events', (route) => {
     blocked++
     return route.abort('connectionfailed')
   })
@@ -121,7 +139,10 @@ test('a videographer receives alerts by polling if a proxy blocks the event stre
   await expect(panel.getByText(still.title, { exact: true })).toHaveCount(0)
 })
 
-test('dual-role staff choose a role, a second photographer joins and only the final release reopens coverage', async ({ request, page }) => {
+test('dual-role staff choose a role, a second photographer joins and only the final release reopens coverage', async ({
+  request,
+  page,
+}) => {
   const { team, create } = await studio(request)
   const task = await create(true, true)
   const card = page.getByRole('article').filter({ hasText: task.title })
@@ -178,9 +199,9 @@ test('dual-role staff choose a role, a second photographer joins and only the fi
   await close()
   await expect(card).toContainText('Нужен фотограф')
 
-  const current = await (await request.get('/api/state')).json() as State
-  const saved = current.tasks.find(item => item.id === task.id)
+  const current = (await (await request.get('/api/state')).json()) as State
+  const saved = current.tasks.find((item) => item.id === task.id)
   expect(saved?.photoIds).toEqual([])
   expect(saved?.videoIds).toEqual([team.alex.id])
-  expect(current.notifications.filter(n => n.taskId === task.id && n.kind === 'available')).toHaveLength(1)
+  expect(current.notifications.filter((n) => n.taskId === task.id && n.kind === 'available')).toHaveLength(1)
 })

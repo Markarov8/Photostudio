@@ -17,7 +17,7 @@ async function state(request: APIRequestContext): Promise<State> {
 }
 
 async function matching(request: APIRequestContext, title: string) {
-  return (await state(request)).tasks.filter(task => task.title === title)
+  return (await state(request)).tasks.filter((task) => task.title === title)
 }
 
 async function disconnect(page: Page, route: '/' | '/request' = '/') {
@@ -31,9 +31,15 @@ async function disconnect(page: Page, route: '/' | '/request' = '/') {
   await expect(ready).toBeVisible()
   expect(await page.evaluate(() => navigator.onLine)).toBe(false)
   const endpoint = route === '/' ? '/api/state' : '/api/intake'
-  expect(await page.evaluate(async url => {
-    try { return (await fetch(url, { cache: 'no-store' })).ok } catch { return false }
-  }, endpoint)).toBe(false)
+  expect(
+    await page.evaluate(async (url) => {
+      try {
+        return (await fetch(url, { cache: 'no-store' })).ok
+      } catch {
+        return false
+      }
+    }, endpoint),
+  ).toBe(false)
   if (route === '/') await expect(page.getByText(/Нет связи/).first()).toBeVisible()
 }
 
@@ -45,17 +51,27 @@ async function editLocation(page: Page, location: string) {
   await expect(d.locator('dl')).toContainText(location)
 }
 
-test('offline reload, local parsing, edits, assignment and pin sync exactly once with the real task ID', async ({ page, request, browser }) => {
+test('offline reload, local parsing, edits, assignment and pin sync exactly once with the real task ID', async ({
+  page,
+  request,
+  browser,
+}) => {
   const title = 'Студенческий форум ' + randomUUID().slice(0, 8)
   const location = 'Корпус Б, аудитория 405'
   const director = await state(request)
-  const photographer = director.users.find(user => user.login === 'ilya')!
+  const photographer = director.users.find((user) => user.login === 'ilya')!
   await disconnect(page)
 
   await page.locator('.create').click()
   const d = dialog(page)
   await button(d, 'Из текста').click()
-  await d.getByLabel('Описание').fill('12 мая 2030 в 11:30 в ауд. 201 состоится «' + title + '». Нужен фотограф. Заказчик: Анна Иванова, anna@example.org.')
+  await d
+    .getByLabel('Описание')
+    .fill(
+      '12 мая 2030 в 11:30 в ауд. 201 состоится «' +
+        title +
+        '». Нужен фотограф. Заказчик: Анна Иванова, anna@example.org.',
+    )
   await button(d, 'Заполнить карточку').click()
   await expect(d.getByLabel('Название')).toHaveValue(title)
   await expect(d.getByLabel('Дата')).toHaveValue('2030-05-12')
@@ -84,12 +100,18 @@ test('offline reload, local parsing, edits, assignment and pin sync exactly once
   expect(await matching(request, title)).toEqual([])
 
   await page.context().setOffline(false)
-  await expect.poll(async () => {
-    const remote = await state(request)
-    return remote.tasks.filter(task => task.title === title).map(task => ({
-      location: task.location, photoIds: task.photoIds, pinned: remote.pins.includes(task.id)
-    }))
-  }, synced).toEqual([{ location, photoIds: [photographer.id], pinned: true }])
+  await expect
+    .poll(async () => {
+      const remote = await state(request)
+      return remote.tasks
+        .filter((task) => task.title === title)
+        .map((task) => ({
+          location: task.location,
+          photoIds: task.photoIds,
+          pinned: remote.pins.includes(task.id),
+        }))
+    }, synced)
+    .toEqual([{ location, photoIds: [photographer.id], pinned: true }])
   const [saved] = await matching(request, title)
   expect(saved.id).toBeGreaterThan(0)
   expect(saved).toMatchObject({ date: '2030-05-12', time: '11:30', contact: 'anna@example.org', source: 'staff' })
@@ -120,13 +142,17 @@ test('offline reload, local parsing, edits, assignment and pin sync exactly once
   await expect(button(d, 'Закрепить')).toBeVisible()
 })
 
-test('anonymous phone submits a queued request automatically without ever opening staff data', async ({ page, request }) => {
+test('anonymous phone submits a queued request automatically without ever opening staff data', async ({
+  page,
+  request,
+}) => {
   const title = 'Круглый стол ' + randomUUID().slice(0, 8)
-  const text = 'Нужен видеограф на «' + title + '» 18 июня 2030 в 12:00, актовый зал. Заказчик: Деканат, staff@example.org'
+  const text =
+    'Нужен видеограф на «' + title + '» 18 июня 2030 в 12:00, актовый зал. Заказчик: Деканат, staff@example.org'
   await state(request)
   await page.setViewportSize({ width: 375, height: 720 })
   const privateRequests: string[] = []
-  page.on('request', req => {
+  page.on('request', (req) => {
     const path = new URL(req.url()).pathname
     if (path === '/api/state' || path === '/api/events') privateRequests.push(path)
   })
@@ -141,27 +167,47 @@ test('anonymous phone submits a queued request automatically without ever openin
   const tasks = await matching(request, title)
   expect(tasks).toHaveLength(1)
   expect(tasks[0]).toMatchObject({
-    source: 'request', createdBy: null, notes: text, photo: false, video: true,
-    date: '2030-06-18', time: '12:00', customer: 'Деканат', contact: 'staff@example.org'
+    source: 'request',
+    createdBy: null,
+    notes: text,
+    photo: false,
+    video: true,
+    date: '2030-06-18',
+    time: '12:00',
+    customer: 'Деканат',
+    contact: 'staff@example.org',
   })
   await page.reload()
   await expect(page.getByRole('textbox')).toBeVisible()
   await expect(page.locator('article')).toHaveCount(0)
   expect(privateRequests).toEqual([])
-  expect((await page.context().cookies()).some(cookie => cookie.name === 'kadr_demo')).toBe(false)
+  expect((await page.context().cookies()).some((cookie) => cookie.name === 'kadr_demo')).toBe(false)
   expect(await matching(request, title)).toEqual(tasks)
 })
 
-test('concurrent edit pauses sync until the user explicitly accepts the server version', async ({ page, request, browser }) => {
+test('concurrent edit pauses sync until the user explicitly accepts the server version', async ({
+  page,
+  request,
+  browser,
+}) => {
   const title = 'Встреча кафедры ' + randomUUID().slice(0, 8)
   await state(request)
-  const created = await request.post('/api/tasks', { data: {
-    title, date: '2030-03-10', time: '15:00', location: 'Кабинет 100',
-    customer: 'Кафедра', contact: 'department@example.org',
-    photo: true, video: false, kind: 'report', notes: ''
-  } })
+  const created = await request.post('/api/tasks', {
+    data: {
+      title,
+      date: '2030-03-10',
+      time: '15:00',
+      location: 'Кабинет 100',
+      customer: 'Кафедра',
+      contact: 'department@example.org',
+      photo: true,
+      video: false,
+      kind: 'report',
+      notes: '',
+    },
+  })
   expect(created.ok()).toBe(true)
-  const initial = await created.json() as Task
+  const initial = (await created.json()) as Task
   await disconnect(page)
   await button(card(page, title), title).click()
   await editLocation(page, 'Кабинет 200')
@@ -188,7 +234,7 @@ test('concurrent edit pauses sync until the user explicitly accepts the server v
   await expect(discard).toBeVisible()
   expect(await matching(request, title)).toEqual([winner])
   async function respond(accept: boolean) {
-    const confirmed = page.waitForEvent('dialog').then(async prompt => {
+    const confirmed = page.waitForEvent('dialog').then(async (prompt) => {
       const type = prompt.type()
       if (accept) await prompt.accept()
       else await prompt.dismiss()
@@ -206,4 +252,90 @@ test('concurrent edit pauses sync until the user explicitly accepts the server v
   await expect(card(page, title)).toContainText('Кабинет 300')
   await expect(button(page, 'Открыть очередь')).toHaveCount(0)
   expect(await matching(request, title)).toEqual([winner])
+})
+
+test('offline claim loses the last place and reading all never hides newer alerts', async ({ page, request }) => {
+  const director = await state(request)
+  const title = 'Кафедра ' + randomUUID().slice(0, 8)
+  const payload = {
+    title,
+    date: '2031-04-04',
+    time: '19:30',
+    photo: true,
+    video: false,
+    kind: 'report',
+    contact: 'anna@example.org',
+    customer: 'Анна',
+    notes: '',
+    location: 'Кабинет 303',
+  }
+  const task = (await (await request.post('/api/tasks', { data: payload })).json()) as Task
+  const photographers = director.users.filter((u) => u.photo)
+  const user = photographers[0]
+  await page.request.post('/api/demo', { data: { id: user.id } })
+  await disconnect(page)
+  await button(page, 'Уведомления').click()
+  await button(dialog(page), 'Прочитать все').click()
+  await expect(dialog(page).locator('.unread')).toHaveCount(0)
+  await button(dialog(page), 'Закрыть').click()
+  await button(card(page, title), 'Взять').click()
+  await expect(card(page, title)).toContainText(user.name)
+  const owners = photographers.slice(1, 3).map((u) => u.id)
+  const assignment = await request.post('/api/tasks/' + task.id, {
+    data: { photoIds: owners, updatedAt: task.updatedAt },
+  })
+  expect(assignment.ok()).toBe(true)
+  const next = (await (
+    await request.post('/api/tasks', { data: { ...payload, title: title + ' Б' } })
+  ).json()) as Task
+  await page.context().setOffline(false)
+  await expect(page.getByText(/Конфликт/).first()).toBeVisible(synced)
+  await button(page, 'Открыть очередь').click()
+  await expect(dialog(page)).toContainText('Места в этой роли уже заняты')
+  await button(dialog(page), 'Закрыть').click()
+  await button(page, 'Уведомления').click()
+  await expect(dialog(page).locator('.alertRow.unread').filter({ hasText: next.title })).toHaveCount(1)
+  await expect(dialog(page).locator('.alertRow:not(.unread)').filter({ hasText: title })).not.toHaveCount(0)
+  expect((await matching(request, title))[0].photoIds).toEqual(owners)
+})
+
+test('interrupted response is retried using the same operation ID and never duplicates public intake', async ({
+  page,
+  request,
+}) => {
+  const title = 'Выпуск ' + randomUUID().slice(0, 8)
+  await state(request)
+  await page.goto('/request')
+  const ids: string[] = []
+  await page.route('**/api/request', async (route) => {
+    ids.push(route.request().headers()['idempotency-key'])
+    if (ids.length === 1) {
+      const response = await route.fetch()
+      expect(response.status()).toBe(200)
+      await route.abort('connectionclosed')
+    } else await route.continue()
+  })
+  await page.getByRole('textbox').fill('Нужны фото на «' + title + '».')
+  await button(page, 'Отправить заявку').click()
+  await expect(page.getByText(/Заявка отправлена/)).toBeVisible(synced)
+  expect(ids.length).toBeGreaterThanOrEqual(2)
+  expect(ids[0]).toBeTruthy()
+  expect(new Set(ids).size).toBe(1)
+  expect(await matching(request, title)).toHaveLength(1)
+})
+
+test('signing out clears the private snapshot even though the application shell remains installed', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller)
+  await expect(card(page, 'День открытых дверей')).toBeVisible()
+  await button(page, 'Профиль').click()
+  await button(dialog(page), 'Выйти на этом устройстве').click()
+  await expect(button(page, 'Войти')).toBeVisible()
+  await page.context().setOffline(true)
+  const reload = await page.reload()
+  expect(reload?.fromServiceWorker()).toBe(true)
+  await expect(page.getByText('Нет связи. Повторить')).toBeVisible()
+  await expect(page.locator('article')).toHaveCount(0)
 })
