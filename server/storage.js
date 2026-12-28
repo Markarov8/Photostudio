@@ -48,6 +48,14 @@ export function createBackupManager({ db, dir, audit, interval }) {
     try {
       closeSync(openSync(temp, 'wx', 0o600))
       await backup(db, temp)
+      // A standalone snapshot must also open on a read-only drive. WAL mode
+      // would create sidecar files during integrity checks and recovery.
+      const copy = new DatabaseSync(temp)
+      try {
+        copy.exec('PRAGMA journal_mode=DELETE')
+      } finally {
+        copy.close()
+      }
       checkDatabase(temp)
       chmodSync(temp, 0o400)
       renameSync(temp, dest)

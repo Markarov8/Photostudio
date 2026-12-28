@@ -34,7 +34,11 @@ function webApp(origin, demo) {
       // never legacy form posts or requests from sibling sites.
       const sender = req.get('origin')
       const expected = origin || req.protocol + '://' + host
-      if (sender && sender !== expected || ['cross-site', 'same-site'].includes(req.get('sec-fetch-site'))) {
+      const site = req.get('sec-fetch-site')
+      // A preview proxy may rewrite the demo host. The browser's fetch
+      // metadata still distinguishes same-origin requests there.
+      const proxiedDemo = demo && !origin && site === 'same-origin'
+      if ((sender && sender !== expected && !proxiedDemo) || ['cross-site', 'same-site'].includes(site)) {
         fail(403, 'forbidden')
       }
       if (!req.is('application/json')) fail(415, 'invalid')
