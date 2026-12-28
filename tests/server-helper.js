@@ -43,11 +43,12 @@ export function cli(root, ...args) {
 }
 
 export async function server(t, options = {}) {
-  const { app, close, db } = await createApp({ background: false, ...options })
+  const { app, close, disconnect, db, notifications } = await createApp({ background: false, ...options })
   const listener = app.listen(0, '127.0.0.1')
   await once(listener, 'listening')
   const base = 'http://127.0.0.1:' + listener.address().port
   dispose(t, async () => {
+    disconnect()
     await new Promise(resolve => listener.close(resolve))
     await close()
   })
@@ -72,7 +73,7 @@ export async function server(t, options = {}) {
     call.cookie = () => cookie
     return call
   }
-  return { client, db, base }
+  return { client, db, base, notifications, disconnect }
 }
 
 export async function install(t, background = false) {

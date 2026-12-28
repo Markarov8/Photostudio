@@ -12,7 +12,7 @@ if (!demo && !origin && !['127.0.0.1', 'localhost', '::1'].includes(host)) {
   throw new Error('Configure APP_ORIGIN for non-loopback access')
 }
 
-const { app, close } = await createApp({ demo, origin })
+const { app, close, disconnect } = await createApp({ demo, origin })
 const server = app.listen(port, host, () => {
   if (demo) console.warn('Demo only. Automatic access enabled. Never use real data.')
   console.log(`Kadr listening on ${host}:${server.address().port}`)
@@ -23,6 +23,7 @@ function shutdown() {
   if (closing) return
   closing = true
   server.close(async () => { await close() })
+  disconnect()
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)

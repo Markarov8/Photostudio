@@ -13,7 +13,7 @@ const preferencesSchema = z.strictObject({
 })
 const identifier = z.int().positive()
 
-export function createNotifications({ db, allUsers, allTasks, timeZone, demo = false, send }) {
+export function createNotifications({ db, allUsers, allTasks, timeZone, demo = false, send, onReminder }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS preferences (
       userId INTEGER PRIMARY KEY REFERENCES users(id),
@@ -102,6 +102,7 @@ export function createNotifications({ db, allUsers, allTasks, timeZone, demo = f
     if (!result.changes) return
     supersede.run(user.id, task.id)
     if (prefs.channel === 'push') push.queue(result.lastInsertRowid, user.id, now, deadline)
+    return true
   }
 
   let timer, immediate
@@ -132,6 +133,7 @@ export function createNotifications({ db, allUsers, allTasks, timeZone, demo = f
   const recentlyNotified = db.prepare(`SELECT 1 FROM notifications
     WHERE userId=? AND taskId=? AND createdAt>? LIMIT 1`)
   function reminders(now) {
+    let added = false
     const zone = timeZone()
     const toInstant = studioClock(zone)
     const users = allUsers().filter(user => user.active)
@@ -146,12 +148,13 @@ export function createNotifications({ db, allUsers, allTasks, timeZone, demo = f
         const kind = reminderKind(task, user, !!pinned.get(user.id, task.id))
         if (!kind || recentlyNotified.get(user.id, task.id, now - 300000)) continue
         const prefs = preferences(user.id)
-        if (prefs.reminders) notify(user, task, kind, prefs, now, key, start)
+        if (prefs.reminders && notify(user, task, kind, prefs, now, key, start)) added = true
       }
     }
+    return added
   }
   async function tick(now = Date.now()) {
-    atomic(db, () => reminders(now))
+    if (atomic(db, () => reminders(now))) onReminder?.()
     await push.flush(now)
   }
   function start() {

@@ -8,6 +8,7 @@ import { digest, fail, hashPassword, rateLimiter } from './security.js'
 import { createAccounts } from './users.js'
 import { createTasks } from './tasks.js'
 import { createNotifications } from './notifications.js'
+import { createEvents } from './events.js'
 import { mountSystem } from './system.js'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -90,12 +91,13 @@ export async function createApp({
   }
   const timeZone = () => config().timeZone
   const backup = createBackupManager({ db, dir: backupDir, audit, interval: () => config().intervalDays })
+  const events = createEvents(db)
   const accounts = createAccounts({ db, audit, demo, rate, secure: origin.startsWith('https://') })
   const tasks = createTasks({
     db, audit, rate, config, accounts, changed: (...args) => notifications.changed(...args)
   })
   const notifications = createNotifications({
-    db, allUsers: accounts.allUsers, allTasks: tasks.allTasks, timeZone, demo, send
+    db, allUsers: accounts.allUsers, allTasks: tasks.allTasks, timeZone, demo, send, onReminder: events.notify
   })
 
   if (demo && !accounts.allUsers().length) {
@@ -117,9 +119,11 @@ export async function createApp({
       ...notifications.state(req.user, req.sessionId)
     })
   })
+  app.use('/api', events.onWrite)
   accounts.mountPublic(app)
   tasks.mountPublic(app)
   app.use('/api', accounts.requireAuth)
+  app.get('/api/events', events.subscribe)
   accounts.mountPrivate(app, tasks.releaseIneligible)
   tasks.mountPrivate(app)
   app.use('/api', notifications.routes)
@@ -143,9 +147,10 @@ export async function createApp({
     timer.unref()
   }
   async function close() {
+    events.disconnect()
     clearInterval(timer)
     await notifications.stop()
     try { await backup.pending() } finally { db.close() }
   }
-  return { app, close, db, notifications }
+  return { app, close, db, notifications, disconnect: events.disconnect }
 }
