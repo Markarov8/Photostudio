@@ -27,6 +27,7 @@ export function changeKind(before, task, user, pinned) {
   if (user.director && covered(task) && !covered(before)) return 'covered'
   const details = ['title', 'date', 'time', 'location', 'photo', 'video', 'status', 'archive', 'clarified']
   if ((watched || canCover(task, user)) && details.some(key => task[key] !== before[key])) return 'changed'
+  if (watched && ['contact', 'customer', 'kind', 'notes'].some(key => task[key] !== before[key])) return 'changed'
   if ((pinned || user.director) && roles.some(role => task[role + 'Id'] !== before[role + 'Id'])) return 'changed'
 }
 
@@ -37,7 +38,7 @@ export function reminderKind(task, user, pinned) {
 
 // Resolve the studio's wall time against its IANA zone, not the server's.
 export function studioClock(timeZone) {
-  const clock = new Intl.DateTimeFormat('sv-SE', {
+  const clock = new Intl.DateTimeFormat('en-GB', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   })
@@ -47,7 +48,11 @@ export function studioClock(timeZone) {
     if (!Number.isFinite(wall)) return NaN
     let instant = wall
     for (let i = 0; i < 3; i++) {
-      const shown = Date.parse(clock.format(instant).replace(' ', 'T') + 'Z')
+      const { year, month, day, hour, minute } = Object.fromEntries(
+        clock.formatToParts(instant).map(part => [part.type, part.value]),
+      )
+      const shown = Date.parse(year.padStart(4, '0') + '-' + month + '-' + day + 'T' + hour + ':' + minute + 'Z')
+      if (!Number.isFinite(shown)) return NaN
       if (shown === wall) return instant
       instant += wall - shown
     }

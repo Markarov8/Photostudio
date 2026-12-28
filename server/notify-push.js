@@ -3,6 +3,7 @@ import { fail } from './security.js'
 import { pushSubscription } from './notify-validation.js'
 
 const HOUR = 3600000
+const BATCH_SIZE = 8
 
 // Each subscription belongs to a single browser session. Logging out, resetting
 // a password or restoring a backup invalidates the device and pending jobs.
@@ -74,7 +75,7 @@ export function createPush({ db, demo, send = sendNotification }) {
       JOIN preferences p ON n.userId=p.userId
     WHERE q.due<=? AND q.expires>? AND s.expires>? AND u.active=1 AND n.read=0
       AND p.channel='push' AND (n.reminderKey IS NULL OR p.reminders=1)
-    ORDER BY q.id LIMIT 8
+    ORDER BY q.id LIMIT ?
   `)
   const done = db.prepare('DELETE FROM pushQueue WHERE id=?')
   const retry = db.prepare('UPDATE pushQueue SET attempts=attempts+1,due=? WHERE id=?')
@@ -105,12 +106,16 @@ export function createPush({ db, demo, send = sendNotification }) {
     done.run(job.id)
   }
 
-  let pending
-  async function flush(now) {
-    db.prepare('DELETE FROM pushQueue WHERE expires<=?').run(now)
-    for (;;) {
-      const jobs = due.all(now, now, now)
-      if (!jobs.length) return
+  let pending, requested
+  async function flush() {
+    // Recheck the cutoff after each batch, including tasks added while a
+    // previous batch was awaiting the provider. Run one dispatcher at a time.
+    while (requested !== undefined) {
+      const now = requested
+      requested = undefined
+      db.prepare('DELETE FROM pushQueue WHERE expires<=?').run(now)
+      const jobs = due.all(now, now, now, BATCH_SIZE)
+      if (jobs.length === BATCH_SIZE) requested = now
       await Promise.all(jobs.map(job => deliver(job, now)))
     }
   }
@@ -120,7 +125,9 @@ export function createPush({ db, demo, send = sendNotification }) {
     hasDevice: sessionId => !demo && !!sessionId && !!hasDevice.get(sessionId),
     subscribe, unsubscribe, queue,
     flush(now) {
-      if (!demo && !pending) pending = flush(now).finally(() => { pending = undefined })
+      if (demo) return
+      requested = now
+      if (!pending) pending = flush().finally(() => { pending = undefined })
       return pending
     },
     pending: () => pending,
