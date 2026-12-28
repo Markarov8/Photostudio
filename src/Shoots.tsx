@@ -18,6 +18,7 @@ export function Editor({task,date}:{task?:Task,date:string}){
   const [values,set]=useState<Fields>(()=>task?Object.fromEntries(Object.keys(empty).map(k=>[k,task[k as keyof Fields]])) as Fields:{...empty,date})
   const [mode,setMode]=useState('form'),[text,setText]=useState('')
   const [archive,setArchive]=useState(task?.archive||'')
+  const [revision]=useState(task?.updatedAt)
   const [showCovers,toggle]=useState(!!values.cover)
   const missing:string[]=detailKeys.filter(key=>!values[key].trim())
   if(!values.photo&&!values.video)missing.push('media')
@@ -34,7 +35,7 @@ export function Editor({task,date}:{task?:Task,date:string}){
     }
     run(async()=>{
       const payload={...values,clarified:!!missing.length&&values.clarified}
-      const saved=await api<Task>(task?'tasks/'+task.id:'tasks',task?{...payload,archive:archive.trim(),updatedAt:task.updatedAt}:payload)
+      const saved=await api<Task>(task?'tasks/'+task.id:'tasks',task?{...payload,archive:archive.trim(),updatedAt:revision}:payload)
       open('details',saved.id)
     },task?t('Изменения сохранены','Changes saved'):t('Съёмка создана','Shoot created'))
   }
