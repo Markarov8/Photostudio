@@ -110,6 +110,10 @@ export async function createApp({
     }))
   }
 
+  // The client-facing form never needs the studio's private state or a session.
+  app.get('/api/intake', (_req, res) => {
+    res.json({ me: null, timeZone: timeZone(), allowRequests: config().allowRequests })
+  })
   app.use(accounts.identify)
   app.get('/api/state', (req, res) => {
     const base = { me: req.user || null, timeZone: timeZone(), demo, allowRequests: config().allowRequests }

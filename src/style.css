@@ -400,3 +400,8 @@ iframe{border:0;display:block;box-shadow:0 5px 25px #0002;background:var(--surfa
   .toggle button svg{display:none}
   .stack .primary,.stack .outline{padding-inline:10px;font-size:13px}
 }
+.liveAlert{position:fixed;bottom:22px;right:20px;max-width:calc(100% - 40px);width:355px;background:var(--surface);padding:11px 12px;border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 45px #12172321;display:flex;align-items:center;gap:8px;z-index:4}
+.liveAlert>button:first-child{flex:1;justify-content:flex-start;text-align:left;padding:4px}
+.liveAlert>button:first-child svg{color:var(--accent)}
+.liveAlert>button div{min-width:0}
+.liveAlert p{font-size:13px;font-weight:450;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}

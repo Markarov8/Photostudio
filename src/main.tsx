@@ -147,6 +147,8 @@ function App(){
   const [offline,fail]=useState(false),[busy,setBusy]=useState(false)
   const [theme,themeTo]=useState<Theme>(localStorage.getItem('kadr-theme') as Theme||'auto')
   const [language,setLanguage]=useState<Language>(localStorage.getItem('kadr-lang')==='en'?'en':'ru')
+  const [alert,setAlert]=useState<State['notifications'][number]>()
+  const latestNotice=useRef<number|undefined>(undefined)
   const [toast,show]=useState<{msg:string,error:boolean}>()
   const [view,setView]=useState<View>()
   const open=useCallback((panel:Panel,id?:number)=>{show(undefined);setView({panel,id})},[])
@@ -166,13 +168,23 @@ function App(){
     const handle=setTimeout(()=>show(undefined),toast.error?6500:3000)
     return ()=>clearTimeout(handle)
   },[toast])
+  useEffect(()=>{
+    const n=data?.notifications?.[0]
+    const latest=latestNotice.current
+    latestNotice.current=n?.id??(data?.me?0:undefined)
+    if(!n||latest===undefined||latest>=n.id||n.read||isSystem||isRequest)return
+    setAlert(n)
+    const timer=setTimeout(()=>setAlert(undefined),8000)
+    return ()=>{clearTimeout(timer);setAlert(undefined)}
+  },[data?.me?.id,data?.notifications?.[0]?.id,data?.notifications?.[0]?.read])
   const notify=(msg:string,error=false)=>show({msg,error})
   const refresh=useCallback(async()=>{
     const s=++seq.current
     try{
-      const latest=await api<State>('state')
+      const latest=await api<State>(isRequest?'intake':'state')
       if(s!==seq.current)return
       if(account.current!==latest.me?.id){
+        latestNotice.current=undefined;setAlert(undefined)
         account.current=latest.me?.id
         setView(undefined)
         const id=Number(new URLSearchParams(location.search).get('task'))
@@ -225,6 +237,12 @@ function App(){
   const value={data,l,t,theme,setTheme:themeTo,notify,busy,run,refresh,today:todayAt(data.timeZone),open,close}
   return <Context.Provider value={value}>
     {(isRequest||!data.me)?<Standalone request={isRequest} language={()=>setLanguage(l==='ru'?'en':'ru')}/>:isSystem?<System key={data.me.id}/>:<Studio key={data.me.id} view={view}/>}
+    {alert&&!view&&data.me&&<div className="liveAlert" aria-live="polite">
+      <button onClick={()=>{open('details',alert.taskId);setAlert(undefined);run(()=>api('read',{id:alert.id}))}}>
+        <Bell/><div><strong>{alert.kind==='new'?names(t).create:t('Уведомление','Notification')}</strong>
+          <p>{data.tasks.find(a=>a.id===alert.taskId)?.title||'#'+alert.taskId}</p></div>
+      </button><IconButton title={t('Закрыть','Close')} onClick={()=>setAlert(undefined)}><X/></IconButton>
+    </div>}
     {offline&&<div className="offline">{t('Связь потеряна. Данные могут устареть.','Connection lost. Data may be stale.')}</div>}
     {toast&&<Toast key={String(view?.panel)+toast.msg}><div role="status" className={'toast'+(toast.error?' error':'')}>{toast.msg}</div></Toast>}
   </Context.Provider>
