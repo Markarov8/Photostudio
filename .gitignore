@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env*
+!.env.example
+data/
+backups/
+*.db*
+*.sqlite*
+playwright-report/
+test-results/
+*.log
+.vite/
