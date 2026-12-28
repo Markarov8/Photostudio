@@ -9,6 +9,7 @@ import { createAccounts } from './users.js'
 import { createTasks } from './tasks.js'
 import { createNotifications } from './notifications.js'
 import { createEvents } from './events.js'
+import { createSync } from './sync.js'
 import { mountSystem } from './system.js'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -91,13 +92,14 @@ export async function createApp({
   }
   const timeZone = () => config().timeZone
   const backup = createBackupManager({ db, dir: backupDir, audit, interval: () => config().intervalDays })
+  const sync = createSync(db)
   const events = createEvents(db)
   const accounts = createAccounts({ db, audit, demo, rate, secure: origin.startsWith('https://') })
   const tasks = createTasks({
-    db, audit, rate, config, accounts, changed: (...args) => notifications.changed(...args)
+    db, audit, rate, config, accounts, mutation: sync.mutation, changed: (...args) => notifications.changed(...args)
   })
   const notifications = createNotifications({
-    db, allUsers: accounts.allUsers, allTasks: tasks.allTasks, timeZone, demo, send, onReminder: events.notify
+    db, mutation: sync.mutation, allUsers: accounts.allUsers, allTasks: tasks.allTasks, timeZone, demo, send, onReminder: events.notify
   })
 
   if (demo && !accounts.allUsers().length) {
@@ -110,23 +112,24 @@ export async function createApp({
     }))
   }
 
+  app.use('/api', sync.requireStudio)
   // The client-facing form never needs the studio's private state or a session.
   app.get('/api/intake', (_req, res) => {
-    res.json({ me: null, timeZone: timeZone(), allowRequests: config().allowRequests })
+    res.json({ me: null, studioId: sync.studioId, timeZone: timeZone(), allowRequests: config().allowRequests })
   })
   app.use(accounts.identify)
   app.get('/api/state', (req, res) => {
-    const base = { me: req.user || null, timeZone: timeZone(), demo, allowRequests: config().allowRequests }
+    const base = { me: req.user || null, studioId: sync.studioId, timeZone: timeZone(), demo, allowRequests: config().allowRequests }
     if (!req.user) return res.json(base)
     res.json({
-      ...base, users: accounts.allUsers(), tasks: tasks.allTasks(),
+      ...base, sessionExpiresAt: req.sessionExpiresAt, users: accounts.allUsers(), tasks: tasks.allTasks(),
       ...notifications.state(req.user, req.sessionId)
     })
   })
   app.use('/api', events.onWrite)
   accounts.mountPublic(app)
   tasks.mountPublic(app)
-  app.use('/api', accounts.requireAuth)
+  app.use('/api', accounts.requireAuth, sync.requireActor)
   app.get('/api/events', events.subscribe)
   accounts.mountPrivate(app, tasks.releaseIneligible)
   tasks.mountPrivate(app)

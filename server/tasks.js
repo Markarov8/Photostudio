@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { fail } from './security.js'
-import { atomic } from './storage.js'
 import { positiveId } from './users.js'
 import { parseRequest } from './parser.js'
 
@@ -40,7 +39,11 @@ const patch = fields.extend({
 }).partial().extend({ updatedAt: z.iso.datetime() })
 
 const claim = z.strictObject({ role: z.enum(media), take: z.boolean() })
-const request = z.strictObject({ text: z.string().trim().min(1).max(5000) })
+const request = z.strictObject({
+  text: z.string().trim().min(1).max(5000),
+  submittedAt: z.iso.datetime({ offset: true })
+    .refine(timestamp => Date.parse(timestamp) <= Date.now() + 5 * 60000).optional()
+})
 
 function deserialize({ data, secondPhoto, secondVideo, ...columns }) {
   const values = JSON.parse(data)
@@ -95,7 +98,7 @@ function applyEdits(before, edits, actor, users) {
   return after
 }
 
-export function createTasks({ db, audit, rate, config, accounts, changed }) {
+export function createTasks({ db, audit, rate, config, accounts, mutation, changed }) {
   const select = db.prepare('SELECT * FROM tasks WHERE id=?')
   const insert = db.prepare('INSERT INTO tasks(createdBy,photoId,videoId,secondPhoto,secondVideo,data) VALUES(?,?,?,?,?,?)')
   const update = db.prepare('UPDATE tasks SET photoId=?,videoId=?,secondPhoto=?,secondVideo=?,data=? WHERE id=?')
@@ -146,23 +149,31 @@ export function createTasks({ db, audit, rate, config, accounts, changed }) {
     }
   }
 
-  async function parse(req) {
+  async function parse(req, { text, submittedAt } = request.parse(req.body)) {
     rate('parser:' + req.ip, 40, 60000)
-    const { text } = request.parse(req.body)
+    const now = submittedAt ? new Date(submittedAt) : new Date()
     // Parser output is untrusted. Never accept status, archive links, IDs, or
     // privilege fields from a model, even if a future adapter returns them.
     const { timeZone, useModel } = config()
-    return fields.parse(await parseRequest(text, { timeZone, model: useModel ? process.env.OLLAMA_MODEL : '' }))
+    return fields.parse(await parseRequest(text, { now, timeZone, model: useModel ? process.env.OLLAMA_MODEL : '' }))
   }
 
   function mountPublic(app) {
     app.post('/api/request', async (req, res) => {
+      const input = request.safeParse(req.body)
+      // Retries of completed requests neither consume intake quota nor re-run
+      // the model. Reject malformed submissions within the same rate limit.
+      const operation = input.success ? mutation(req, res, input.data, null) : null
+      const replay = operation?.previous()
+      if (replay) return res.json(replay)
       if (!config().allowRequests) fail(403, 'forbidden')
       rate('requests:' + req.ip, 12, 60000)
-      const values = await parse(req)
-      if (!config().allowRequests) fail(403, 'forbidden')
-      const id = atomic(db, () => createTask({ ...values, source: 'request', createdBy: null }))
-      res.json({ id })
+      if (!input.success) throw input.error
+      const values = await parse(req, input.data)
+      res.json(operation.run(() => {
+        if (!config().allowRequests) fail(403, 'forbidden')
+        return { id: createTask({ ...values, source: 'request', createdBy: null }) }
+      }))
     })
   }
 
@@ -175,15 +186,16 @@ export function createTasks({ db, audit, rate, config, accounts, changed }) {
 
     app.post('/api/tasks', (req, res) => {
       const values = create.parse(req.body)
-      const id = atomic(db, () => createTask({ ...values, createdBy: req.user.id }))
-      res.json(lookup(id))
+      res.json(mutation(req, res, values).run(() =>
+        lookup(createTask({ ...values, createdBy: req.user.id }))
+      ))
     })
 
     app.post('/api/tasks/:id', (req, res) => {
       const id = positiveId(req.params.id)
       const edits = patch.parse(req.body)
       const actor = req.user
-      const result = atomic(db, () => {
+      const result = mutation(req, res, edits).run(() => {
         const before = lookup(id)
         if (edits.updatedAt !== before.updatedAt) fail(409, 'conflict')
         const after = applyEdits(before, edits, actor, accounts.allUsers())
@@ -197,7 +209,7 @@ export function createTasks({ db, audit, rate, config, accounts, changed }) {
       const { role, take } = claim.parse(req.body)
       const key = role + 'Ids'
       const actor = req.user
-      const result = atomic(db, () => {
+      const result = mutation(req, res, { role, take }).run(() => {
         const task = lookup(id)
         if (!task[role] || !actor[role]) fail(403, 'forbidden')
         if (task.status !== 'open') fail(409, 'conflict')

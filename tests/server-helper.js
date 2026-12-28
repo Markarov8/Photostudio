@@ -47,11 +47,13 @@ export async function server(t, options = {}) {
   const listener = app.listen(0, '127.0.0.1')
   await once(listener, 'listening')
   const base = 'http://127.0.0.1:' + listener.address().port
-  dispose(t, async () => {
+  async function stop() {
+    if (!listener.listening) return
     disconnect()
     await new Promise(resolve => listener.close(resolve))
     await close()
-  })
+  }
+  dispose(t, stop)
   function client() {
     let cookie
     const call = async (path, body, expected = 200, headers = {}) => {
@@ -73,7 +75,7 @@ export async function server(t, options = {}) {
     call.cookie = () => cookie
     return call
   }
-  return { client, db, base, notifications, disconnect }
+  return { client, db, base, notifications, disconnect, stop }
 }
 
 export async function install(t, background = false) {

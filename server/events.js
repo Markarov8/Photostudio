@@ -46,7 +46,7 @@ export function createEvents(db) {
   function onWrite(req, res, next) {
     if (req.method === 'POST' && req.path !== '/parse') {
       res.once('finish', () => {
-        if (res.statusCode >= 200 && res.statusCode < 300) publish(true)
+        if (!res.locals.replayed && res.statusCode >= 200 && res.statusCode < 300) publish(true)
       })
     }
     next()

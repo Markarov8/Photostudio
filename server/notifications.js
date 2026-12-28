@@ -13,7 +13,7 @@ const preferencesSchema = z.strictObject({
 })
 const identifier = z.int().positive()
 
-export function createNotifications({ db, allUsers, allTasks, timeZone, demo = false, send, onReminder }) {
+export function createNotifications({ db, mutation, allUsers, allTasks, timeZone, demo = false, send, onReminder }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS preferences (
       userId INTEGER PRIMARY KEY REFERENCES users(id),
@@ -58,29 +58,39 @@ export function createNotifications({ db, allUsers, allTasks, timeZone, demo = f
 
   const routes = Router()
   const limit = rateLimiter()
-  routes.post('/preferences', (req, res) => {
-    const { language, channel, reminders } = preferencesSchema.parse(req.body)
+  function queued(schema, write) {
+    return (req, res) => {
+      const data = schema.parse(req.body)
+      res.json(mutation(req, res, data).run(() => {
+        write(req.user.id, data)
+        return { ok: true }
+      }))
+    }
+  }
+
+  routes.post('/preferences', queued(preferencesSchema, (user, { language, channel, reminders }) => {
     if (demo && channel === 'push') fail(403, 'forbidden')
-    db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?,?,?)')
-      .run(req.user.id, language, channel, +reminders)
+    db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?,?,?)').run(user, language, channel, +reminders)
     db.prepare(`DELETE FROM pushQueue WHERE noticeId IN (SELECT id FROM notifications
       WHERE userId=? AND (? != 'push' OR (?=0 AND reminderKey IS NOT NULL)))`)
-      .run(req.user.id, channel, +reminders)
-    res.json({ ok: true })
-  })
-  routes.post('/pins', (req, res) => {
-    const { taskId, pinned } = z.strictObject({ taskId: identifier, pinned: z.boolean() }).parse(req.body)
+      .run(user, channel, +reminders)
+  }))
+  const pinSchema = z.strictObject({ taskId: identifier, pinned: z.boolean() })
+  routes.post('/pins', queued(pinSchema, (user, { taskId, pinned }) => {
     if (!db.prepare('SELECT 1 FROM tasks WHERE id=?').get(taskId)) fail(404, 'not_found')
     db.prepare(pinned ? 'INSERT OR IGNORE INTO pins VALUES(?,?)' : 'DELETE FROM pins WHERE userId=? AND taskId=?')
-      .run(req.user.id, taskId)
-    res.json({ ok: true })
-  })
-  routes.post('/read', (req, res) => {
-    const { id } = z.strictObject({ id: identifier.optional() }).parse(req.body)
-    db.prepare('UPDATE notifications SET read=1 WHERE userId=? AND (? IS NULL OR id=?)')
-      .run(req.user.id, id ?? null, id ?? null)
-    res.json({ ok: true })
-  })
+      .run(user, taskId)
+  }))
+  const readSchema = z.strictObject({
+    id: identifier.optional(),
+    throughId: z.int().nonnegative().optional()
+  }).refine(input => input.id === undefined || input.throughId === undefined)
+  routes.post('/read', queued(readSchema, (user, { id, throughId }) => {
+    // An offline "read all" must leave later, unseen notifications unread.
+    db.prepare(`UPDATE notifications SET read=1 WHERE userId=?
+      AND (? IS NULL OR id=?) AND (? IS NULL OR id<=?)`)
+      .run(user, id ?? null, id ?? null, throughId ?? null, throughId ?? null)
+  }))
   routes.post('/subscribe', (req, res) => {
     limit(req.user.id, 12, 60000)
     push.subscribe(req.sessionId, req.body?.subscription)

@@ -31,7 +31,7 @@ export function createAccounts({ db, audit, demo, rate, secure }) {
   const byLogin = db.prepare('SELECT * FROM users WHERE login=?')
   const allUsers = () => db.prepare('SELECT * FROM users ORDER BY id').all().map(publicUser)
   const sessionUser = db.prepare(`
-    SELECT users.* FROM users JOIN sessions ON sessions.userId = users.id
+    SELECT users.*, sessions.expires FROM users JOIN sessions ON sessions.userId = users.id
     WHERE sessions.id=? AND expires>? AND active=1
   `)
 
@@ -51,7 +51,10 @@ export function createAccounts({ db, audit, demo, rate, secure }) {
     } else if (value) {
       req.sessionId = digest(value)
       const user = sessionUser.get(req.sessionId, Date.now())
-      if (user) req.user = publicUser(user)
+      if (user) {
+        req.user = publicUser(user)
+        req.sessionExpiresAt = user.expires
+      }
     }
     next()
   }
@@ -61,7 +64,8 @@ export function createAccounts({ db, audit, demo, rate, secure }) {
     if (req.sessionId) db.prepare('DELETE FROM sessions WHERE id=?').run(req.sessionId)
     req.sessionId = digest(token)
     req.user = publicUser(user)
-    db.prepare('INSERT INTO sessions(id,userId,expires) VALUES(?,?,?)').run(req.sessionId, user.id, Date.now() + lifetime)
+    req.sessionExpiresAt = Date.now() + lifetime
+    db.prepare('INSERT INTO sessions(id,userId,expires) VALUES(?,?,?)').run(req.sessionId, user.id, req.sessionExpiresAt)
     res.cookie(name, token, cookie)
     audit(user.id, 'login')
   }

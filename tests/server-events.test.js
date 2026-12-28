@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { install, studioTask } from './server-helper.js'
@@ -32,12 +33,16 @@ test('live refresh is authenticated, silent on reads, and carries no contact dat
   await director('parse', { text: 'Фото' })
   assert.equal(await Promise.race([first, delay(60, 'quiet')]), 'quiet')
 
-  const task = await director('tasks', studioTask)
+  const key = { 'Idempotency-Key': randomUUID() }
+  const task = await director('tasks', studioTask, 200, key)
   assert.deepEqual(await first, signal)
   assert.deepEqual(await b.read(), signal)
   assert.equal((await another('state')).tasks[0].id, task.id)
+  const pending = a.read()
+  assert.deepEqual(await director('tasks', studioTask, 200, key), task)
+  assert.equal(await Promise.race([pending, delay(60, 'quiet')]), 'quiet')
   await notifications.tick(Date.parse(studioTask.date + 'T09:30:00+03:00'))
-  assert.deepEqual(await a.read(), signal)
+  assert.deepEqual(await pending, signal)
   assert.deepEqual(await b.read(), signal)
   assert.equal((await another('state')).notifications[0].kind, 'unclaimed')
 

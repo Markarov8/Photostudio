@@ -10,7 +10,9 @@ test('private by default, cookie isolation, CSRF, password rotation and session 
   const { client, password, db, director } = await install(t)
   const browser = client()
   const state = await browser('state')
-  assert.deepEqual(state, { me: null, demo: false, timeZone: 'Europe/Moscow', allowRequests: true })
+  const { studioId } = state
+  assert.match(studioId, /^[a-f0-9-]{36}$/)
+  assert.deepEqual(state, { me: null, studioId, demo: false, timeZone: 'Europe/Moscow', allowRequests: true })
   for (const [path, body] of [
     ['tasks', studioTask], ['system'], ['parse', { text: 'event' }], ['demo', { id: 1 }],
     ['users', {}], ['preferences', {}], ['password', {}], ['pins', {}]
