@@ -24,6 +24,24 @@ test('a partially labeled line leaves room for calendar and venue detection', as
   })
 })
 
+test('a date or profession inside the event name does not override actual requirements', async () => {
+  const text = 'На выставку «9 Мая глазами фотографов» 7 мая нужен видеограф'
+  const task = await parse(text)
+  assert.equal(task.title, '9 Мая глазами фотографов')
+  assert.equal(task.date, '2028-05-07')
+  assert.equal(task.photo, false)
+  assert.equal(task.video, true)
+})
+
+test('a forwarded subject line and a contact person with messenger handle', async () => {
+  const text = 'Ярмарка вакансий\nКонтакт: Анна Серова @anna_s\nНужен фотограф'
+  const task = await parse(text)
+  assert.equal(task.title, 'Ярмарка вакансий')
+  assert.equal(task.customer, 'Анна Серова')
+  assert.equal(task.contact, '@anna_s')
+  assert.equal((await parse('Telegram @anna_s')).customer, '')
+})
+
 test('handling real sentences with no field labels', async () => {
   const text = 'Завтра в 15:30 состоится день открытых дверей в главном корпусе, ауд. 101. Нужен фотограф. Мария Иванова, 89123456789'
   assert.deepEqual(await parse(text), {
@@ -113,7 +131,7 @@ test('calendar checks real days, uses DD/MM and keeps explicit past dates', asyn
     ['30.12 в 10.05', '2028-12-30', '10:05'],
     ['2027-12-31 с 9:05 до 11:00', '2027-12-31', '09:05'],
     ['29-02-28', '2028-02-29', ''], ['в ауд. 17', '', ''],
-    ['в 3-м корпусе', '', ''], ['в 10.15', '', '10:15']
+    ['в 3-м корпусе', '', ''], ['в 10.15', '', '10:15'], ['at 13pm', '', '']
   ]) {
     const result = await parse(text)
     assert.deepEqual([result.date, result.time], [date, time], text)
@@ -182,6 +200,14 @@ test('local Ollama protocol, strict output validation and safe fallback', async 
   reply = { title: 'КВН', location: 'рядом с фонтаном', customer: 'кафедры истории' }
   const labeled = 'Мероприятие: Фестиваль\nМесто: театр\nЗаказчик: Артём\n' + text
   assert.deepEqual(await parse(labeled, { model: 'studio-test' }), await parse(labeled))
+  const requests = calls.length
+  const raw = text + ' contact@studio.example +7 900 000 00 00'
+  const [withModel, duringInference] = await Promise.all([parse(raw, { model: 'studio-test' }), run()])
+  assert.equal(withModel.notes, raw)
+  assert.doesNotMatch(calls.at(-1).body.messages[1].content, /contact@studio|900/u)
+  assert.deepEqual(duringInference, originalTask)
+  assert.equal(calls.length, requests + 1)
+
   reply = 'unavailable'
   assert.deepEqual(await run(), originalTask)
   reply = 'redirect'

@@ -2,6 +2,8 @@ import { readCalendar } from './parse-calendar.js'
 import { suggest } from './parse-model.js'
 
 const contactMark = '\uE000'
+const quoteMark = '\uE001'
+const quotePattern = /[«“„"]([^»“”"\n]{2,200})[»“”"]/gu
 const address = /[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+|(?<![\p{L}\d_])@[a-z\d_]{3,32}\b/giu
 const telephone = /(?<![\d./:+-])(?:(?:\+?7|8)[ -]?)?(?:\(\d{3}\)|\d{3})[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\d)|(?<!\d)\+\d{1,3}(?:[ -]?\(?\d\)?){7,12}(?!\d)/gu
 
@@ -52,7 +54,9 @@ function readPerson(text) {
   const name = intro?.[1].match(namePattern)?.[0]
   if (name) return { customer: name, rest: text.replace(intro[0], intro[1].replace(name, ' ')) }
   const near = text.match(/(?:^|[\n,;.!?]) *(\p{Lu}[\p{Ll}-]{1,39}(?: \p{Lu}[\p{Ll}-]{1,39}){0,2})[, :—–-]*\uE000/u)
-  return near ? { customer: near[1], rest: text.replace(near[0], '\n') } : { rest: text }
+  if (!near) return { rest: text }
+  const channel = /^(?:телефон|телеграм|почта|telegram|signal|whatsapp|email|phone|max|макс)$/iu.test(near[1])
+  return { customer: channel ? '' : near[1], rest: text.replace(near[0], '\n') }
 }
 
 // Alternatives are fixed vocabulary, never supplied by a request.
@@ -97,7 +101,7 @@ const boilerplate = new RegExp(alternatives(
 ), 'iu')
 
 function readTitle(text) {
-  const quote = text.match(/[«“„"]([^»“”"\n]{2,200})[»“”"]/u)
+  const quote = text.matchAll(quotePattern).next().value
   if (quote) return quote[1]
   const event = text.match(eventName)
   if (event) return tidy(event[0].split(/ +(?:нуж|требу|прошу|фото|видео|начало|состоится|пройд[её]т|phot|video|will be|need)/iu)[0], 200)
@@ -138,7 +142,7 @@ export async function parseRequest(text, {
 
   // Treat all text as data. Skipping obvious instruction-like lines is a
   // quality filter only; the fixed output fields and server ACLs enforce safety.
-  const source = text.replace(/[\u0000-\u0009\u000b-\u001f\uE000]/gu, ' ')
+  const source = text.replace(/[\u0000-\u0009\u000b-\u001f\uE000\uE001]/gu, ' ')
     .replace(/[^\S\n]+/gu, ' ').split(/\n|(?<=[!?;]) +|(?<=[.])(?<!(?<!\p{L})(?:ауд|ул|д|г|пр|каб|корп|тел|стр|ст|room|bldg|mr|mrs|ms)\.) +/iu)
     .filter(part => !/ignore (?:all |any )?(?:previous|prior)|игнорир\p{L}* .*инструкц|system prompt|системн\p{L}* промпт|[{}]|<script\b|\b(?:drop table|delete from)\b/iu.test(part))
     .join('\n').trim()
@@ -147,24 +151,33 @@ export async function parseRequest(text, {
   const mask = match => { contacts.add(match); return contactMark }
   const masked = source.replace(address, mask).replace(telephone, mask)
 
-  const documents = masked.match(idPhoto)
-  const photo = !!documents || wanted(masked, photoWords)
-  const video = wanted(masked, videoWords)
+  // The title of a concert like «9 мая» is not its scheduled date.
+  // «Выставка фотографов» may only need a videographer.
+  const quotes = []
+  const details = masked.replace(quotePattern, phrase => {
+    if (phrase === masked) return phrase
+    quotes.push(phrase)
+    return quoteMark
+  })
+  const documents = details.match(idPhoto)
+  const photo = !!documents || wanted(details, photoWords)
+  const video = wanted(details, videoWords)
 
-  const calendar = readCalendar(masked, now, timeZone)
-  const { named, rest } = readLabels(calendar.rest)
+  const calendar = readCalendar(details, now, timeZone)
+  let index = 0
+  const { named, rest } = readLabels(calendar.rest.replaceAll(quoteMark, () => quotes[index++]))
   const person = readPerson(rest)
   const venue = readVenue(person.rest)
   const title = named.title || documents?.[0]
   const location = named.location || venue.location
   const customer = named.customer || person.customer
-  const hints = title && location && customer ? {} : await suggest(source, model)
+  const hints = title && location && customer ? {} : await suggest(masked.replaceAll(contactMark, ' '), model)
   return {
     title: tidy(title || hints.title || readTitle(venue.rest), 200),
     date: calendar.date,
     time: calendar.time,
-    location: location || hints.location || '',
-    customer: customer || hints.customer || '',
+    location: tidy(location || hints.location),
+    customer: tidy(customer || hints.customer, 150),
     contact: tidy([...contacts].join(', ')) || named.contact || '',
     photo, video,
     kind: documents ? 'documents' : 'report',
