@@ -184,7 +184,22 @@ try {
   await card().click()
   assert.match(await dialog().locator('.inlineRow.location').textContent(),/Правка без сети/)
   await checkLocalCopy(true)
+  // Remove just the application bundle from this isolated browser. With no
+  // network it should show recovery guidance, never erase the local journal.
+  const bundle=await page.evaluate(async () => {
+    const id=(await caches.keys()).find(key=>key.startsWith('kadr-static-'))
+    const key=document.querySelector('script[src*="/assets/"]').src
+    return await (await caches.open(id)).delete(key) ? key : null
+  })
+  assert.ok(bundle)
+  await page.reload()
+  await page.getByText('Нужно восстановить файлы приложения',{exact:true}).waitFor()
+  await checkLocalCopy(true)
+  await shot('partial-cache')
   await browser.setOffline(false)
+  await page.getByText('Повторить загрузку',{exact:true}).click()
+  await card().waitFor()
+  assert.equal(await page.evaluate(async key=>!!(await caches.match(key)),bundle),true)
   await settled()
   assert.equal((await state()).tasks[0].location,'Правка без сети')
   // A non-JSON network page must neither drop the queue nor appear as a successful save.
@@ -234,6 +249,19 @@ try {
   await button('Применить мою').click()
   await settled()
   assert.equal((await state()).tasks[0].location,'Локальная версия')
+  // An offline burst spanning the 24-change batch boundary needs a second
+  // automatic delivery, even without manual refresh or another edit.
+  await page.keyboard.press('Escape')
+  await card().click()
+  const beforeBurst=changes.length
+  await browser.setOffline(true)
+  await page.locator('.syncBar').filter({hasText:'Нет связи'}).waitFor()
+  for (let i=1;i<=27;i++) await edit('location','Кабинет '+i)
+  assert.equal(changes.length,beforeBurst)
+  await browser.setOffline(false)
+  await settled()
+  assert.equal((await state()).tasks[0].location,'Кабинет 27')
+  assert.equal(new Set(changes.slice(beforeBurst).map(c=>c.id)).size,27)
   await logout()
   await checkLocalCopy(false)
   await start(true)
@@ -300,7 +328,7 @@ try {
   await button('Войти').waitFor()
   assert.equal((await state()).me,null)
   assert.deepEqual(errors,[])
-  console.log('Mobile: offline cold start, saved edits across restarts, blocked edge, lost reply, conflict resolution, logout and shared device passed.')
+  console.log('Mobile: offline cold start, saved edits across restarts, blocked edge, lost reply, conflict resolution, 27 pending edits, logout and shared device passed.')
 } catch(error) {
   if (page && !page.isClosed()) await shot('failed').catch(()=>{})
   console.error('Test traffic counts:',changes.length,reads.length,'browser errors:',errors)

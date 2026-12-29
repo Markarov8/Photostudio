@@ -10,8 +10,13 @@ import { provision } from '../tests/sites-fixture.js'
 
 const { default: worker } = await import(pathToFileURL(resolve(process.argv[2], 'dist/server/index.js')))
 const { env:db, admin } = await provision()
+let damagedIcon = false
 const server = createServer(async (req,res) => {
   try {
+    if (damagedIcon && req.url === '/icon-192.png') {
+      res.writeHead(200,{'content-type':'text/html'}).end('<p>Wrong asset</p>')
+      return
+    }
     const headers = { ...req.headers }
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -95,6 +100,21 @@ try {
   await trust.check()
   await page.getByText('Копия готова.',{exact:false}).waitFor()
   await shot('offline-profile')
+  await page.keyboard.press('Escape')
+  // Simulate partial eviction in this temporary profile. A captive portal
+  // with HTTP 200 must not satisfy the integrity check for the missing icon.
+  assert.equal(await page.evaluate(async () => {
+    const id = (await caches.keys()).find(key => key.startsWith('kadr-static-'))
+    return (await caches.open(id)).delete('/icon-192.png')
+  }),true)
+  damagedIcon = true
+  await btn(page,'Профиль').click()
+  await page.getByText('Установка не завершена.',{exact:false}).waitFor()
+  assert.equal(await page.evaluate(async () => !!(await caches.match('/icon-192.png'))),false)
+  damagedIcon = false
+  await btn(page,'Проверить ещё раз').click()
+  await page.getByText('Копия готова.',{exact:false}).waitFor()
+  assert.equal(await page.evaluate(async () => !!(await caches.match('/icon-192.png'))),true)
   await page.keyboard.press('Escape')
   await page.setViewportSize({width:390,height:844})
   await shot('phone')

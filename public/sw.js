@@ -3,12 +3,52 @@
 if (self.__KADR_STATIC) {
   const { name, files, offlinePage } = self.__KADR_STATIC
   const routes = new Set(['/', '/index.html', '/request', '/request/', '/system', '/system/'])
+  const paths = Object.keys(files)
+  const bootFiles = paths.filter(path => /\.(?:js|css)$/.test(path) || path === '/index.html')
+  const asset = path => new Request(path, { cache: 'reload', redirect: 'error', integrity: files[path] })
+
+  // A browser or cleaner can remove one static file while leaving the worker
+  // and encrypted journal intact. Only refill missing files from this build.
+  // Cache.addAll commits them atomically after checking every digest.
+  async function ensureFiles(required) {
+    try {
+      const cache = await caches.open(name)
+      const saved = new Set((await cache.keys()).map(req => req.url))
+      const missing = required.filter(path => !saved.has(new URL(path, self.location.origin).href))
+      if (!missing.length) return true
+      if (self.navigator.onLine === false) return false
+      const signal = AbortSignal.timeout(4500)
+      await cache.addAll(missing.map(path => new Request(asset(path), { signal })))
+      return true
+    } catch { return false }
+  }
+
+  function repairPage() {
+    // Self-contained so it can render even when scripts and fonts are gone.
+    return new Response(`<!doctype html><html lang="ru"><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Фотостудия · Восстановление</title>
+      <style>
+        :root{color-scheme:light dark;font:16px/1.5 system-ui,sans-serif}
+        body{max-width:28rem;margin:14vh auto;padding:0 24px}
+        small{font-weight:650;letter-spacing:.08em;text-transform:uppercase}
+        h1{font-size:clamp(23px,6vw,32px);line-height:1.16;margin:.7em 0}
+        p{opacity:.82}a{display:inline-block;background:#bd3b17;color:white;text-decoration:none;
+          border-radius:12px;padding:13px 20px;font-weight:600;margin-top:.7rem}
+      </style><main><small>Фотостудия</small><h1>Нужно восстановить файлы приложения</h1>
+      <p>Часть файлов отсутствует. Подключитесь к сети, в которой открывается сайт, и повторите загрузку.</p>
+      <p>Не очищайте данные браузера. На устройстве могут быть неотправленные правки.</p>
+      <a href="">Повторить загрузку</a></main></html>`, { status:503, headers:{
+        'content-type':'text/html; charset=utf-8', 'cache-control':'no-store',
+        'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+      } })
+  }
+
   self.addEventListener('install', event => event.waitUntil((async () => {
     const cache = await caches.open(name)
     // Atomic, integrity-checked installation prevents mixing two deployments
     // or accidentally storing an HTML fallback where a script should be.
-    await cache.addAll(Object.entries(files).map(([path, integrity]) =>
-      new Request(path, { cache: 'reload', redirect: 'error', integrity })))
+    await cache.addAll(paths.map(asset))
     await self.skipWaiting()
   })()))
   self.addEventListener('activate', event => event.waitUntil((async () => {
@@ -20,11 +60,7 @@ if (self.__KADR_STATIC) {
   self.addEventListener('message', event => {
     if (event.data?.type !== 'kadr-offline-status' || !event.ports[0]) return
     const reply = ready => event.ports[0].postMessage({ ready })
-    event.waitUntil((async () => {
-      const cache = await caches.open(name)
-      const saved = new Set((await cache.keys()).map(req => new URL(req.url).pathname))
-      reply(Object.keys(files).every(path => saved.has(path)))
-    })().catch(() => reply(false)))
+    event.waitUntil(ensureFiles(paths).then(reply))
   })
 
   async function loadPage(request) {
@@ -38,11 +74,12 @@ if (self.__KADR_STATIC) {
         if (response.status < 500) return response
       } catch { /* fall through to the installed shell */ }
     }
+    if (!await ensureFiles(bootFiles)) return repairPage()
     if (offlinePage) return new Response(offlinePage, { headers:{
       'content-type':'text/html; charset=utf-8', 'cache-control':'no-store', 'referrer-policy':'no-referrer',
       'content-security-policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'",
     } })
-    return (await caches.match('/index.html', { cacheName: name })) || Response.error()
+    return (await caches.match('/index.html', { cacheName: name })) || repairPage()
   }
 
   self.addEventListener('fetch', event => {
@@ -53,7 +90,11 @@ if (self.__KADR_STATIC) {
     if (request.mode === 'navigate' && routes.has(url.pathname)) {
       event.respondWith(loadPage(request))
     } else if (Object.hasOwn(files, url.pathname)) {
-      event.respondWith(caches.match(url.pathname, { cacheName: name }).then(hit => hit || fetch(request)))
+      event.respondWith(caches.match(url.pathname, { cacheName: name }).then(async hit => {
+        if (hit) return hit
+        if (!await ensureFiles([url.pathname])) return Response.error()
+        return (await caches.match(url.pathname, { cacheName: name })) || Response.error()
+      }))
     }
     // All API routes, especially authenticated JSON and live streams, bypass
     // this worker and Cache Storage completely.
