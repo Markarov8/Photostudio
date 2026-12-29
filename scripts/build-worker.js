@@ -6,6 +6,7 @@ import { build } from 'vite'
 // without downloading another bundle. This second build never writes to dist.
 const built = await build({
   configFile: false,
+  mode: process.argv.includes('--sites') ? 'sites' : 'production',
   publicDir: false,
   logLevel: 'warn',
   build: {

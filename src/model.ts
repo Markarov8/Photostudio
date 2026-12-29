@@ -92,6 +92,7 @@ export type Panel =
   | 'settings'
   | 'notifications'
   | 'member'
+  | 'activity'
   | 'roles'
   | 'requestLink'
   | 'dates'

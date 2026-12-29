@@ -4,7 +4,7 @@ import { api } from './api.js'
 // credentials, local accounts, backups or environment files are packaged.
 const assets = __STUDIO_ASSETS__
 const security = {
-  'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow', 'x-content-type-options': 'nosniff',
   'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'",
 }
 export default {

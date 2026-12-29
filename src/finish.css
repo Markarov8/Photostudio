@@ -305,3 +305,12 @@ input.dmyDate[aria-invalid=true]{border-color:var(--yellow)}
 .shootTitle .copySmall{flex:0 0 34px;width:34px;height:34px}
 .namePreview{background:var(--peach);border-radius:11px;padding:8px 12px;color:var(--accent);font-size:14px;overflow-wrap:anywhere}
 .toast{overflow-wrap:anywhere}
+
+.signInTitle p{margin:6px 0 0;color:var(--muted);font-size:13px}
+.activity .log{overflow-wrap:anywhere;line-height:1.55}
+.activity .log small{font-variant-numeric:tabular-nums}
+.standalone input[autocomplete="username"],.standalone input[autocomplete="current-password"]{font-size:16px}
+.signInPassword{display:grid;gap:7px}
+.signInPassword>div{position:relative;display:flex}
+.signInPassword #studio-password{width:100%;padding-right:46px}
+.signInPassword .icon{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:36px;height:36px}

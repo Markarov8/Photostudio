@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Bell,
   Check,
   Pin,
   UserPlus,
+  History,
   Pencil,
   LogOut,
   ArrowUpRight,
@@ -49,20 +50,73 @@ export function Team({ search }: { search: string }) {
             </div>
           </article>
         ))}
-      {data.me.director && (
-        <button className="outline addMember" onClick={() => open('roles')}>
-          <Pencil />
-          {t('Названия ролей', 'Role names')}
-        </button>
-      )}
-      {data.me.director && (
+      {data.me.director && <>
         <button className="outline addMember" onClick={() => open('member')}>
           <UserPlus />
           {t('Добавить сотрудника', 'Add team member')}
         </button>
-      )}
+        <button className="outline addMember" onClick={() => open('roles')}>
+          <Pencil />
+          {t('Названия ролей', 'Role names')}
+        </button>
+        {data.hosted && <button className="outline addMember" onClick={() => open('activity')}>
+          <History />
+          {t('Журнал действий', 'Activity log')}
+        </button>}
+      </>}
     </section>
   )
+}
+
+type Entry = { id:number; at:number; actor:number | null; action:string; target:number | null }
+
+export function ActivityLog() {
+  const { data, t, l } = useStudio()
+  const [entries, set] = useState<Entry[]>()
+  const [attempt, retry] = useState(0)
+  const [failed, fail] = useState(false)
+  useEffect(() => {
+    let current = true
+    fail(false)
+    api<{ entries:Entry[] }>('activity')
+      .then(reply => { if (current) set(reply.entries) })
+      .catch(() => { if (current) fail(true) })
+    return () => { current = false }
+  }, [attempt])
+  const labels: Record<string,string> = {
+    login:t('Вход','Sign in'), logout:t('Выход','Sign out'), password:t('Пароль изменён','Password changed'),
+    request:t('Новая заявка','Request received'), create:t('Новая съёмка','Shoot added'),
+    claim:t('Запись на съёмку','Joined shoot'), release:t('Отказ от съёмки','Left shoot'),
+    update:t('Изменение съёмки','Shoot edited'), delete:t('Удаление съёмки','Shoot deleted'),
+    restore:t('Восстановление съёмки','Shoot restored'), comment:t('Комментарий','Comment'),
+    cancel:t('Отмена съёмки','Shoot cancelled'), done:t('Съёмка завершена','Shoot completed'),
+    add_member:t('Создание аккаунта','Account created'), member:t('Изменение профиля','Account edited'),
+    disable:t('Аккаунт отключён','Account disabled'), enable:t('Аккаунт включён','Account enabled'),
+    reset:t('Сброс пароля','Password reset'), roles:t('Изменение названий ролей','Role names edited'),
+    categories:t('Изменение классов','Shoot classes edited'),
+    open_intake:t('Приём заявок открыт','Intake opened'), close_intake:t('Приём заявок закрыт','Intake closed'),
+  }
+  const who = (id:number) => data.users.find(u => u.id === id)?.name || '#' + id
+  const format = new Intl.DateTimeFormat(l === 'ru' ? 'ru-RU' : 'en-GB', {
+    day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', timeZone:data.timeZone,
+  })
+  return <Dialog title={t('Журнал действий','Activity log')}>
+    <div className="stack activity">
+      <div className="row">
+        <small className="grow">{t('Последние 100 действий','Last 100 actions')} · {data.timeZone}</small>
+        <button className="textBtn" onClick={() => retry(n => n+1)}>{t('Обновить','Refresh')}</button>
+      </div>
+      {failed ? <p role="alert">{t('Не удалось загрузить журнал.','Could not load the activity log.')}</p> :
+        !entries ? <p>{t('Загрузка…','Loading…')}</p> : entries.map(item => {
+          const member = ['add_member','member','disable','enable','reset'].includes(item.action)
+          const target = !item.target ? '' : member ? who(item.target) : '#' + item.target
+          return <div key={item.id} className="log">
+            <small>{format.format(item.at)} · {item.actor ? who(item.actor) : t('Форма заявки','Intake form')}</small>
+            <div>{labels[item.action] || item.action}{target && ' · ' + target}</div>
+          </div>
+        })}
+    </div>
+  </Dialog>
 }
 
 export function Member({ user }: { user?: User }) {
@@ -74,6 +128,7 @@ export function Member({ user }: { user?: User }) {
   const fixed = !!user && data.demo && user.id <= 5,
     self = user?.id === data.me.id
   const { name, login, photo, video, director, active } = values
+  const tooLong = data.hosted && new TextEncoder().encode(password).length > 72
   return (
     <Dialog title={names(t).member}>
       <form
@@ -86,7 +141,7 @@ export function Member({ user }: { user?: User }) {
               () =>
                 api(
                   user ? 'users/' + user.id : 'users',
-                  data.hosted ? { ...fields, active } : user ? { ...fields, active, ...(password ? { password } : {}) } : { ...fields, password },
+                  user ? { ...fields, active, ...(password ? { password } : {}) } : { ...fields, password },
                 ),
               t('Сохранено', 'Saved'),
             )
@@ -117,7 +172,7 @@ export function Member({ user }: { user?: User }) {
             'At least 3 characters. Latin letters, digits and . _ @ -',
           )}
         </small>
-        {!fixed && !self && !data.hosted && (
+        {!fixed && !self && (
           <label>
             {user ? t('Новый пароль (необязательно)', 'New password (optional)') : t('Пароль', 'Password')}
             <input
@@ -132,7 +187,11 @@ export function Member({ user }: { user?: User }) {
             />
           </label>
         )}
-        {(['director', 'photo', 'video', 'active'] as const).map((key) => (
+        {tooLong && <small role="alert">{t('Сократите пароль до 72 байт. Кириллица занимает 2 байта на букву.', 'Shorten the password to 72 UTF-8 bytes.')}</small>}
+        {data.hosted && !self && <small>{user
+          ? t('Новый пароль завершит все сеансы сотрудника.', 'Setting a new password signs this person out on all devices.')
+          : t('Передайте сотруднику логин и пароль лично. Свой пароль он сможет изменить в профиле.', 'Share credentials privately. The employee can change the password in their profile.')}</small>}
+        {(['director', 'photo', 'video', 'active'] as const).filter(key => !data.hosted || key !== 'director' || self).map((key) => (
           <label className="check" key={key}>
             <input
               type="checkbox"
@@ -159,7 +218,7 @@ export function Member({ user }: { user?: User }) {
             )}
           </div>
         )}
-        <Save disabled={!photo && !video && !director} />
+        <Save disabled={tooLong || (!photo && !video && !director)} />
       </form>
     </Dialog>
   )
@@ -170,6 +229,7 @@ export function Profile() {
     me = data.me
   const [password, setPass] = useState(''),
     [next, setNext] = useState('')
+  const tooLong = data.hosted && new TextEncoder().encode(next).length > 72
   return (
     <Dialog title={names(t).profile}>
       <div className="stack">
@@ -201,7 +261,6 @@ export function Profile() {
           {names(t).settings}
           <ChevronRight />
         </button>
-        {data.hosted ? <p>{t('Личное пространство ChatGPT Sites. Профили команды используются для планирования и не открывают доступ к сайту.', 'Your private ChatGPT Site. Team profiles support planning without granting access to the site.')}</p> : <>
         <details>
           <summary>{t('Сменить пароль', 'Change password')}</summary>
           <form
@@ -243,18 +302,19 @@ export function Profile() {
               />
             </label>
             <small>
-              {t(
+              {data.hosted ? t('На других устройствах потребуется войти заново.', 'Other devices will need to sign in again.') : t(
                 'Другие устройства выйдут из аккаунта. Подключите push заново.',
                 'Other devices will sign out. Reconnect push notifications afterwards.',
               )}
             </small>
-            <Save />
+            {tooLong && <small role="alert">{t('Сократите пароль до 72 байт. Кириллица занимает 2 байта на букву.', 'Shorten the password to 72 UTF-8 bytes.')}</small>}
+            <Save disabled={tooLong || (!!data.hosted && next === password)} />
           </form>
         </details>
         <button className="danger" disabled={busy} onClick={() => run(() => api('logout', {}))}>
           <LogOut />
           {t('Выйти на этом устройстве', 'Sign out on this device')}
-        </button></>}
+        </button>
       </div>
     </Dialog>
   )
@@ -370,8 +430,8 @@ export function RequestLink() {
           <>
             <p>
               {t(
-                data.hosted ? 'В личной версии открыть форму можете только вы.' : 'Передайте ссылку заказчику. Вход не требуется. Расписание и данные других заявок ему недоступны.',
-                data.hosted ? 'Only you can open this form in the private Site.' : 'Share this link with a client. No login is needed. The schedule and other requests stay private.',
+                'Передайте ссылку заказчику. Вход не требуется. Расписание и данные других заявок ему недоступны.',
+                'Share this link with a client. No login is needed. The schedule and other requests stay private.',
               )}
             </p>
             <input value={url} readOnly aria-label={t('Ссылка', 'URL')} onFocus={(e) => e.target.select()} />

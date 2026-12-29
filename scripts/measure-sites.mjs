@@ -2,19 +2,21 @@
 // in-memory D1 fixture. No Sites credentials, production URL or live data.
 import { strict as assert } from 'node:assert'
 import { api } from '../sites/api.js'
-import { database } from '../tests/sites-fixture.js'
+import { provision } from '../tests/sites-fixture.js'
 
 async function measure(n) {
-  const env = database()
+  const { env, admin } = await provision()
+  let cookie = ''
   async function send(path, body, conditional) {
     const snapshot = { ...env.counts }
     const result = await api(new Request('https://studio.example/api/' + path, {
       method: body ? 'POST' : 'GET',
-      headers: { 'oai-authenticated-user-id':'synthetic', 'content-type':'application/json',
+      headers: { cookie,  'content-type':'application/json',
         ...(body ? { 'idempotency-key':crypto.randomUUID() } : {}),
         ...(conditional ? { 'X-Studio-Revision':conditional, 'X-Studio-Tasks':conditional } : {}) },
       body: body && JSON.stringify(body),
     }), env)
+    if (result.headers.has('set-cookie')) cookie = result.headers.get('set-cookie').split(';')[0]
     const raw = await result.text()
     assert.ok(result.ok)
     return {
@@ -24,6 +26,7 @@ async function measure(n) {
     }
   }
   try {
+    await send('login', admin)
     await send('state')
     let card
     for (let i=0;i<n;i++) {

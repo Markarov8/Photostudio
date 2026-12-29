@@ -23,5 +23,5 @@ for (const folder of ['src','sites','shared','drizzle','drizzle/meta']) {
   }
 }
 const pkg = JSON.parse(source('package.json'))
-pkg.scripts = { build: 'tsc --noEmit && vite build --outDir .studio-ui && node scripts/build-worker.js --sites && node scripts/build-sites.js' }
+pkg.scripts = { build: 'tsc --noEmit && vite build --mode sites --outDir .studio-ui && node scripts/build-worker.js --sites && node scripts/build-sites.js' }
 writeFileSync(join(target, 'package.json'), JSON.stringify(pkg,null,2) + '\n')

@@ -35,6 +35,6 @@ for (const path of ['/', '/request', ...Object.keys(files)]) {
   const ref = readFileSync(join(client, ['/','/request'].includes(path) ? 'index.html' : path))
   if (!result.ok || !ref.equals(Buffer.from(await result.arrayBuffer()))) throw Error('Asset mismatch ' + path)
 }
-const guard = await worker.fetch(new Request('https://studio.example/api/state'), {})
-if (guard.status !== 401) throw Error('Missing Sites identity check')
-console.log('Verified', paths.length, 'assets and identity guard. Worker bytes:', Buffer.byteLength(output[0].code))
+const guard = await worker.fetch(new Request('https://studio.example/api/activity', { headers:{'oai-authenticated-user-id':'preview'} }), {})
+if (guard.status !== 401) throw Error('A platform identity alone must not grant access')
+console.log('Verified', paths.length, 'assets and application login guard. Worker bytes:', Buffer.byteLength(output[0].code))

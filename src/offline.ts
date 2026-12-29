@@ -1,5 +1,25 @@
 import type { State, Task, Media, Preferences, ShootClass, RoleNames } from './model'
 import { parseLocal } from './parseLocal'
+import { seal, selectKey, unseal } from './teamCache'
+
+const team = import.meta.env.MODE === 'sites'
+const signalName = 'kadr-session-change'
+export function sessionListener(onChange: () => void) {
+  function changed(event: StorageEvent) {
+    if (event.key !== signalName) return
+    selectKey()
+    viewedAccount = undefined
+    onChange()
+  }
+  if (team) window.addEventListener('storage', changed)
+  return () => window.removeEventListener('storage', changed)
+}
+function notifySession() {
+  if (!team) return
+  selectKey()
+  viewedAccount = undefined
+  try { localStorage.setItem(signalName, crypto.randomUUID()) } catch { /* polling still revalidates */ }
+}
 
 // One durable snapshot of the last session and separate journals per account.
 // No cookies, credentials, admin key or PushSubscription are stored here.
@@ -46,7 +66,7 @@ const writable = /^(tasks(\/-?\d+(\/claim)?)?|preferences|reminders|read|pins|cl
 let connection: Promise<IDBDatabase> | undefined
 function database() {
   return (connection ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open('kadr-local', 1)
+    const req = indexedDB.open(team ? 'kadr-team-v1' : 'kadr-local', 1)
     req.onupgradeneeded = () => req.result.createObjectStore('studio')
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
@@ -56,16 +76,18 @@ async function read<T>(key: string): Promise<T | undefined> {
   const db = await database()
   return new Promise((resolve, reject) => {
     const req = db.transaction('studio').objectStore('studio').get(key)
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => resolve(team ? unseal(key, req.result) : req.result)
     req.onerror = () => reject(req.error)
   })
 }
 async function save(values: Record<string, unknown>) {
   const db = await database()
+  const entries = Object.entries(values)
+  if (team) await Promise.all(entries.map(async e => { e[1] = await seal(e[0], e[1]) }))
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction('studio', 'readwrite')
     const table = tx.objectStore('studio')
-    for (const [key, value] of Object.entries(values)) {
+    for (const [key, value] of entries) {
       if (value === undefined) table.delete(key)
       else table.put(value, key)
     }
@@ -108,6 +130,11 @@ async function network<T>(path: string, body?: object, headers: Record<string, s
   if (res.status >= 500) throw new Error('unavailable')
   const result = await res.json()
   if (!res.ok) throw new Rejected(result.error || 'invalid', res.status)
+  if (team && path === 'state') {
+    selectKey(result.me ? result.cacheKey : undefined)
+    delete result.cacheKey
+  }
+  if (team && (path === 'login' || path === 'logout' || path === 'password')) notifySession()
   return result
 }
 function requestSync() {
@@ -461,6 +488,13 @@ export async function resolveChange(scope: Scope, key: string, keepLocal: boolea
 
 export async function backgroundSync() {
   await serial(async () => {
+    if (team) {
+      // The service worker has no tab storage. Revalidate the cookie and
+      // obtain this account's key before touching a private journal.
+      const current = await refresh('state')
+      if (current.sync?.offline) throw new Error('unavailable')
+      return
+    }
     for (const scope of ['state', 'intake'] as const) {
       const s = await read<State>(scope)
       if (!valid(s)) continue
@@ -474,6 +508,9 @@ export async function backgroundSync() {
 
 export async function studioApi<T>(path: string, body?: object, key?: string): Promise<T> {
   const headers: Record<string, string> = key ? { 'x-admin-key': key } : {}
+  // A public form must not leave the customer's contact details on the device.
+  if (team && path === 'request' && body)
+    return network<T>(path, body, { 'Idempotency-Key':crypto.randomUUID() })
   const storage =
     !!globalThis.isSecureContext &&
     typeof crypto.randomUUID === 'function' &&
@@ -504,7 +541,7 @@ export async function studioApi<T>(path: string, body?: object, key?: string): P
       return parseLocal((body as { text: string }).text, cached.timeZone) as T
     }
   }
-  if (['login', 'logout', 'demo'].includes(path)) {
+  if (['login', 'logout', 'demo'].includes(path) || (team && path === 'password')) {
     return serial(async () => {
       const result = await network<T>(path, body)
       await save({ state: undefined })

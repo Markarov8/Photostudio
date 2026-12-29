@@ -1,3 +1,5 @@
+import { api } from '../sites/api.js'
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 
@@ -40,4 +42,22 @@ export function database() {
     },
   }
   return { DB, counts, close: () => sqlite.close() }
+}
+
+export async function provision(db = database(), initialize = true) {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve:'prime256v1' })
+  const env = { ...db, STUDIO_PROVISION_KEY:publicKey.export({ type:'spki', format:'der' }).toString('base64') }
+  const admin = { login:'director', password:crypto.randomUUID() }
+  const origin = 'https://studio.example'
+  const proof = sign('sha256',Buffer.from(JSON.stringify(['studio-provision-v1',origin,admin.login,admin.password])),
+    { key:privateKey, dsaEncoding:'ieee-p1363' }).toString('base64')
+  if (initialize) {
+    const headers = { origin, 'content-type':'application/json', 'x-studio-provision':proof }
+    const result = await api(new Request(origin+'/api/login',{ method:'POST', headers, body:JSON.stringify(admin) }),env)
+    if (!result.ok) throw Error('Test initialization failed')
+    const cookie = result.headers.get('set-cookie').split(';')[0]
+    await api(new Request(origin+'/api/logout',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:'{}'}),env)
+    delete env.STUDIO_PROVISION_KEY
+  }
+  return { env, admin, proof }
 }

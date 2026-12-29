@@ -22,3 +22,8 @@ artifacts/
 .work/
 releases/
 *.exe.sha256
+
+# Windows site operator credentials are always kept outside the repository.
+SiteDirector.xml
+SiteSecret.xml
+SiteProvision.pem

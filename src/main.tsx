@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import {
   Plus,
   Bell,
+  Eye,
+  EyeOff,
   Search,
   ArrowUpRight,
   ChevronsUpDown,
@@ -36,7 +38,7 @@ import {
 import { Brand, Avatar, IconButton, Save } from './ui'
 import { Board, DateDialog, initial } from './Board'
 import { Editor, Details, hint, example } from './Shoots'
-import { Team, Profile, Member, RoleEditor, SettingsPanel, Alerts, RequestLink } from './Accounts'
+import { Team, Profile, Member, RoleEditor, ActivityLog, SettingsPanel, Alerts, RequestLink } from './Accounts'
 import { Queue, SyncBar } from './Sync'
 import { MiniCalendar } from './Calendar'
 import { Tabs, Upcoming } from './Navigation'
@@ -44,6 +46,7 @@ import { noticeLabel } from './ReminderSettings'
 import './studio.css'
 import { System } from './System'
 
+import { sessionListener } from './offline'
 import { Workspace, Links } from './Workspace'
 import { HelpStrip } from './Appearance'
 import { activeStage, collisions, studioMinute } from '../shared/schedule.js'
@@ -53,6 +56,7 @@ function Standalone({ request, language }: { request: boolean; language: () => v
   const { t, l, data, run, busy } = useStudio()
   const [login, setLogin] = useState(''),
     [password, setPass] = useState(''),
+    [visible, reveal] = useState(false),
     [text, setText] = useState(''),
     [sent, submit] = useState(0)
   const realId = data.sync?.aliases[sent] || sent
@@ -117,29 +121,43 @@ function Standalone({ request, language }: { request: boolean; language: () => v
           </>
         ) : (
           <>
-            <h2>{t('Вход для сотрудников', 'Team sign in')}</h2>
+            <div className="signInTitle">
+              <h2>{t('Вход для сотрудников', 'Team sign in')}</h2>
+              {data.hosted && <p>{t('Логин и пароль выдаёт директор фотостудии.', 'Ask the studio director for your login and password.')}</p>}
+            </div>
             <form
               className="stack"
               onSubmit={(e) => {
                 e.preventDefault()
+                reveal(false)
                 run(() => api('login', { login, password }))
               }}
             >
               <label>
                 {t('Логин', 'Login')}
-                <input autoComplete="username" required value={login} onChange={(e) => setLogin(e.target.value)} />
+                <input autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={80} required value={login} onChange={(e) => setLogin(e.target.value)} />
               </label>
-              <label>
-                {t('Пароль', 'Password')}
-                <input
-                  autoComplete="current-password"
-                  required
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPass(e.target.value)}
-                />
-              </label>
-              <Save>{t('Войти', 'Sign in')}</Save>
+              <div className="signInPassword">
+                <label htmlFor="studio-password">{t('Пароль', 'Password')}</label>
+                <div>
+                  <input
+                    id="studio-password"
+                    autoComplete="current-password"
+                    maxLength={128}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    type={visible ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPass(e.target.value)}
+                  />
+                  <IconButton title={visible ? t('Скрыть ввод','Hide input') : t('Показать ввод','Show input')}
+                    onClick={() => reveal(!visible)}>
+                    {visible ? <EyeOff/> : <Eye/>}
+                  </IconButton>
+                </div>
+              </div>
+              <Save>{busy ? t('Входим…', 'Signing in…') : t('Войти', 'Sign in')}</Save>
             </form>
             {data.demo && (
               <button className="outline" onClick={() => run(() => api('demo', { id: 1 }))}>
@@ -256,7 +274,7 @@ function Studio({ view }: { view?: View }) {
           <Avatar user={data.me} size={38} />
           <div>
             <strong>{data.me.name}</strong>
-            <small>{data.hosted && data.me.name === 'Директор' ? t('Личный сайт','Private Site') : roles(data.me, t, data.roleNames)}</small>
+            <small>{roles(data.me, t, data.roleNames)}</small>
           </div>
           <ChevronsUpDown />
         </button>
@@ -340,13 +358,14 @@ function Studio({ view }: { view?: View }) {
         {(panel === 'create' || panel === 'fromText') && <Editor date={date} time={draftTime} fromText={panel === 'fromText'} />}
         {panel === 'edit' && task && <Editor task={task} date={date} />}
         {panel === 'details' && task && <Details a={task} />}
-        {panel === 'roles' && <RoleEditor />}
+        {panel === 'roles' && data.me.director && <RoleEditor />}
+        {panel === 'activity' && data.hosted && data.me.director && <ActivityLog />}
         {panel === 'dates' && <DateDialog {...tools} />}
         {panel === 'profile' && <Profile />}
         {panel === 'settings' && <SettingsPanel />}
         {panel === 'notifications' && <Alerts />}
         {panel === 'requestLink' && <RequestLink />}
-        {panel === 'member' && <Member user={data.users.find((u) => u.id === view?.id)} />}
+        {panel === 'member' && data.me.director && <Member user={data.users.find((u) => u.id === view?.id)} />}
       </div>
     </div>
     </Workspace>
@@ -488,6 +507,14 @@ function App() {
   }
   useEffect(() => {
     refresh()
+    const unsubscribe = sessionListener(() => {
+      ++seq.current
+      account.current = undefined
+      setData(undefined)
+      setView(undefined)
+      setAlert(undefined)
+      refresh()
+    })
     let pending = 0
     const poll = () => {
       clearTimeout(pending)
@@ -511,6 +538,7 @@ function App() {
     if ('serviceWorker' in navigator && window.isSecureContext)
       navigator.serviceWorker.register('/sw.js').catch(() => {})
     return () => {
+      unsubscribe()
       clearInterval(timer)
       clearTimeout(pending)
       navigator.serviceWorker?.removeEventListener('message', receive)

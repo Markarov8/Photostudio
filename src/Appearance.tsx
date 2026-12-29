@@ -118,7 +118,7 @@ export function SettingsContent() {
         </label>}
         <p>{data.allowRequests ? t('Форма открыта для заявок.', 'The form accepts requests.') :
           t('Приём закрыт. Уже созданные съёмки сохраняются.', 'Intake is closed. Existing shoots are retained.')}</p>
-        {data.hosted && <small>{t('Форма доступна только владельцу личного сайта.','The form is available only to the private Site owner.')}</small>}
+        {data.hosted && <small>{t('Когда приём открыт, заказчик может отправить заявку без входа. Расписание и контакты команды ему недоступны.','When enabled, guests may submit requests without signing in. The schedule and team contacts stay private.')}</small>}
         <button className="outline" onClick={() => open('requestLink')}>{labels.requestLink}<ChevronRight/></button>
       </>}
       {tab === 'alerts' && <>
