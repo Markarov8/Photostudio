@@ -1,12 +1,24 @@
 """Pack a clean checkout after npm ci and npm run build. Requires Python 3."""
+import argparse
+import hashlib
 import json
 from pathlib import Path
 from subprocess import check_output
-import sys
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-output = Path(sys.argv[1] if len(sys.argv) > 1 else 'Photostudio-ready.zip').resolve()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('output', type=Path, nargs='?')
+parser.add_argument('--windows-runtime', type=Path, help='Official node-v24.24.0-win-x64.zip from nodejs.org')
+args = parser.parse_args()
+default = 'Photostudio-Windows-x64.zip' if args.windows_runtime else 'Photostudio-ready.zip'
+output = (args.output or Path(default)).resolve()
+node_root = 'node-v24.24.0-win-x64/'
+# https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
+if args.windows_runtime:
+    checksum = hashlib.sha256(args.windows_runtime.read_bytes()).hexdigest()
+    if checksum != '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc':
+        raise SystemExit('Incorrect Windows Node.js ZIP checksum')
 frontends = {'react', 'react-dom', 'scheduler', 'lucide-react',
              '@fontsource-variable/inter', '@fontsource-variable/manrope'}
 lock = json.loads((root / 'package-lock.json').read_text(encoding='utf-8'))
@@ -45,7 +57,16 @@ for path, spec in lock['packages'].items():
 
 with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
     for source in sorted(files):
-        archive.write(source, 'Photostudio/' + source.relative_to(root).as_posix())
+        name = source.relative_to(root).as_posix()
+        if name == 'Start.cmd':
+            if args.windows_runtime:
+                archive.writestr('Photostudio/Start.cmd', source.read_text(encoding='utf-8').replace('\n', '\r\n').encode())
+        elif name != 'Demo.cmd' or not args.windows_runtime:
+            archive.write(source, 'Photostudio/' + name)
+    if args.windows_runtime:
+        with zipfile.ZipFile(args.windows_runtime) as runtime:
+            for name in ['node.exe', 'LICENSE']:
+                archive.writestr('Photostudio/runtime/' + name, runtime.read(node_root + name))
     for name in sorted(frontends):
         archive.write(root / 'node_modules' / name / 'LICENSE',
                       'Photostudio/licenses/' + name.replace('/', '-') + '.txt')
