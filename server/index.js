@@ -19,7 +19,7 @@ export const server = app.listen(port, host, () => {
 })
 
 let closing = false
-function shutdown() {
+export function shutdown() {
   if (closing) return
   closing = true
   server.close(async () => { await close() })

@@ -8,7 +8,7 @@ process.umask(0o077)
 async function run([command, ...args]) {
   const adminKey = randomToken()
   const adminDigest = digest(adminKey)
-  if (command === 'init' && args.length === 0) {
+  if (command === 'init' && (!args.length || (args.length === 1 && args[0] === '--private'))) {
     const password = randomBytes(18).toString('base64url')
     const hash = await hashPassword(password)
     const dir = dataPath(false)
@@ -18,12 +18,16 @@ async function run([command, ...args]) {
       atomic(db, () => {
         db.prepare(`INSERT INTO users(name,login,hash,director,photo,video,active)
                      VALUES('Директор','director',?,1,0,0,1)`).run(hash)
+        if (args[0] === '--private') db.exec('UPDATE settings SET allowRequests=0 WHERE id=1')
         makeAudit(db)(null, 'init')
       })
     } finally {
       db.close()
     }
     console.log(`Login: director\nPassword: ${password}\nAdmin key: ${adminKey}`)
+  } else if (command === 'backup' && !args.length) {
+    const { verifiedBackup } = await import('./check-backup.js')
+    console.log(JSON.stringify(await verifiedBackup(dataPath(false))))
   } else if (command === 'restore' && args.length === 2) {
     // Restore into a new DATA_DIR, never into a running instance.
     await restoreDatabase(resolve(args[0]), join(resolve(args[1]), 'live'), adminDigest)
@@ -46,7 +50,7 @@ async function run([command, ...args]) {
     }
     console.log(`New password: ${password}\nNew admin key: ${adminKey}`)
   } else {
-    throw new Error('Usage: node server/cli.js init | restore <snapshot> <new-data-dir> | reset <director-login>')
+    throw new Error('Usage: node server/cli.js init [--private] | backup | restore <snapshot> <new-data-dir> | reset <director-login>')
   }
 }
 

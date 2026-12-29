@@ -168,3 +168,23 @@ test('opening an older database preserves single assignments and the audit log',
     db.close()
   }
 })
+
+test('private initialization and verified online backup preserve the live session and remove only the trial restore', async t => {
+  const { verifiedBackup } = await import('../server/check-backup.js')
+  const root = temporary(t)
+  const dir = join(root, 'live')
+  const { password } = cli(root, 'init', '--private')
+  const studio = await server(t, { dir, backupDir:join(root, 'copies') })
+  const client = studio.client()
+  await client('login', { login:'director', password })
+  const created = await client('tasks', studioTask)
+  const snapshot = await verifiedBackup(dir, join(root, 'copies'))
+  assert.equal(snapshot.integrity, 'ok')
+  assert.equal(snapshot.restore, 'ok')
+  assert.equal(readdirSync(join(root, 'copies','live')).length, 1)
+  checkDatabase(snapshot.file)
+  const live = await client('state')
+  assert.equal(live.allowRequests, false)
+  assert.deepEqual(live.tasks,[created])
+  assert.equal(live.me.director,true)
+})

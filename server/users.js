@@ -25,7 +25,7 @@ export function asDirector(req, _res, next) {
 export const positiveId = value => z.coerce.number().int().positive().parse(value)
 
 export function createAccounts({ db, audit, demo, rate, secure }) {
-  const name = secure ? '__Host-kadr' : demo ? 'kadr_demo' : 'kadr'
+  const name = secure ? '__Host-kadr' : demo ? 'kadr_demo' : process.env.STUDIO_DESKTOP === '1' ? 'kadr_desktop_' + Number(process.env.PORT) : 'kadr'
   const cookie = { httpOnly: true, secure, sameSite: 'lax', path: '/', maxAge: lifetime }
   const lookup = db.prepare('SELECT * FROM users WHERE id=?')
   const byLogin = db.prepare('SELECT * FROM users WHERE login=?')
