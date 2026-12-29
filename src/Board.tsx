@@ -1,6 +1,6 @@
 import { localOptions } from './localOptions'
 import { DateInput } from './DateInput'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   SlidersHorizontal,
   Sparkles, Camera,
@@ -218,6 +218,67 @@ function Card({ a, list = false }: { a: Task; list?: boolean }) {
     </article>
   )
 }
+// A long season may contain thousands of cards. Keep the whole data set in
+// memory for search, counts, calendars and conflicts, but mount the interactive
+// controls in small groups near the viewport. All cards in small lists stay
+// mounted. A single observer covers every list and column.
+const batch = 12
+const viewport = new WeakMap<Element, (entry:IntersectionObserverEntry) => void>()
+let observer: IntersectionObserver | undefined
+
+function CardPage({ items, start, list }: { items:Task[]; start:number; list:boolean }) {
+  const { t } = useStudio()
+  const ref = useRef<HTMLDivElement>(null)
+  const measured = useRef<{ height:number; count:number } | undefined>(undefined)
+  const [visible, show] = useState(start===0)
+  const focus = useRef(false)
+  useEffect(() => {
+    const node=ref.current
+    if (!node || !start) return
+    observer ??= new IntersectionObserver(entries=>{
+      for (const entry of entries) viewport.get(entry.target)?.(entry)
+    }, {rootMargin:'1100px 0px'})
+    viewport.set(node,entry=>{
+      if (!entry.isIntersecting) {
+        // Preserve the active input, open popover or current drag and avoid
+        // moving the scroll anchor when passing a group of long addresses.
+        if (node.contains(document.activeElement) || node.querySelector('.dragging,.pop')) return
+        const count=node.querySelectorAll('article').length
+        if (count && entry.boundingClientRect.height) measured.current={height:entry.boundingClientRect.height,count}
+      }
+      show(entry.isIntersecting)
+    })
+    observer.observe(node)
+    return () => { observer?.unobserve(node); viewport.delete(node) }
+  }, [start])
+  useEffect(()=>{
+    if (visible && focus.current) {
+      focus.current=false
+      ref.current?.querySelector<HTMLButtonElement>('.stretched')?.focus()
+    }
+  }, [visible])
+  const reveal = () => {
+    focus.current = true
+    show(true)
+  }
+  const size=measured.current
+  const height=size?.count===items.length ? size.height : 'calc(var(--row-estimate) * '+items.length+')'
+  return <div ref={ref} className="cardPage">
+    {visible ? items.map(a=><Card key={a.id} a={a} list={list}/>) :
+      <button type="button" className="pagePlaceholder" style={{height}}
+        onFocus={reveal} onClick={reveal}>
+        {t('Показать съёмки','Show shoots')} {start+1}–{start+items.length}
+      </button>}
+  </div>
+}
+
+function Cards({ tasks, list=false }: {tasks:Task[]; list?:boolean}) {
+  if (tasks.length <= batch * 2 || typeof IntersectionObserver === 'undefined')
+    return <>{tasks.map(a=><Card key={a.id} a={a} list={list}/>)}</>
+  return <>{Array.from({ length:Math.ceil(tasks.length/batch) },(_,i)=>
+    <CardPage key={i} start={i*batch} items={tasks.slice(i*batch,(i+1)*batch)} list={list}/>)}</>
+}
+
 export const initial = { format: '', classId: '', person: 0, flag: false, pin: false, personal: false, stage: '' }
 export type Filter = typeof initial
 type Tools = {
@@ -370,6 +431,7 @@ export function Board({
   const list = calendar || history || mode === 'list'
   const first = page === 'board' && data.tasks.length === 0 && !date && !search
   const count = [f.classId, f.format, f.person, f.pin, f.flag, f.stage].filter(Boolean).length
+  const needle = search.trim().toLowerCase()
   const filtered = data.tasks.filter((a) => {
     const archived = ['done', 'cancelled'].includes(a.status)
     if (history && !archived) return false
@@ -378,6 +440,7 @@ export function Board({
     if (f.classId && a.classId !== f.classId) return false
     if (f.person && !media.some((m) => ids(a, m).includes(f.person))) return false
     if ((f.flag && !warning(a)) || (f.pin && !pinnedFor(a, data)) || (f.stage && stage(a) !== f.stage)) return false
+    if (!needle) return true
     return [
       a.title,
       a.date,
@@ -391,13 +454,12 @@ export function Board({
     ]
       .join(' ')
       .toLowerCase()
-      .includes(search.trim().toLowerCase())
+      .includes(needle)
   })
-  const tasks = filtered
-    .filter((a) => (date ? includesDate(a, date) : !calendar))
-    .sort(
-      (a, b) => Number(pinnedFor(b, data)) - Number(pinnedFor(a, data)) || (history ? -1 : 1) * sortByDate(a, b),
-    )
+  const tasks = filtered.filter((a) => (date ? includesDate(a, date) : !calendar))
+  if (list) tasks.sort(
+    (a, b) => Number(pinnedFor(b, data)) - Number(pinnedFor(a, data)) || (history ? -1 : 1) * sortByDate(a, b),
+  )
   const clear = () => {
     reset()
     selectDate('')
@@ -448,9 +510,7 @@ export function Board({
       {calendar && date && <h3 className="agendaDate">{dateText(date, today, l, true)}</h3>}
       {list ? (
         <section className="taskList">
-          {tasks.map((a) => (
-            <Card key={a.id} a={a} list />
-          ))}
+          <Cards tasks={tasks} list/>
         </section>
       ) : (
         <div className="columns">
@@ -476,9 +536,7 @@ export function Board({
                     </IconButton>
                   )}
                 </header>
-                {group.map((a) => (
-                  <Card key={a.id} a={a} />
-                ))}
+                <Cards tasks={group}/>
                 {!group.length && (first ? <div className={'startColumn ' + value}>
                   {value === 'free' ? <>
                     <button className="draftLink" onClick={() => open('create')}><Plus/>{t('Добавить съёмку','Add a shoot')}</button>

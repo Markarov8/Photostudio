@@ -28,7 +28,7 @@ const server = createServer(async (req,res) => {
       changes.push({ path, id:headers['idempotency-key'] })
     }
     if (path === '/api/state') reads.push(Date.now())
-    if (hold && path === hold.path) {
+    if (hold && path === hold.path && !headers['x-test-other-tab']) {
       hold.arrived.resolve()
       await hold.resume.promise
     }
@@ -210,6 +210,30 @@ try {
   assert.equal((await state()).tasks[0].location,'Зал 5')
   assert.ok(changes.length >= beforeLoss+2)
   assert.equal(changes[beforeLoss].id,changes[beforeLoss+1].id)
+  // Two people change the same field. An optimistic save must not overwrite
+  // a newer server edit or hide the two versions from the conflict dialog.
+  const snapshot=(await state()).tasks[0]
+  pause('/api/tasks/1')
+  await edit('location','Локальная версия')
+  await hold.arrived.promise
+  const remote=await page.request.post(url+'/api/tasks/1',{
+    data:{updatedAt:snapshot.updatedAt, location:'Удалённая версия'},
+    headers:{'x-test-other-tab':'yes'}
+  })
+  assert.equal(remote.status(),200)
+  resume()
+  await page.locator('.syncBar.conflict').waitFor()
+  assert.equal((await state()).tasks[0].location,'Удалённая версия')
+  await page.keyboard.press('Escape')
+  await button('Открыть очередь').click()
+  const item=dialog().locator('.syncEntry')
+  await item.getByText('Сервер · Удалённая версия',{exact:true}).waitFor()
+  await item.getByText('На устройстве · Локальная версия',{exact:true}).waitFor()
+  await shot('conflict')
+  page.once('dialog',d=>d.accept())
+  await button('Применить мою').click()
+  await settled()
+  assert.equal((await state()).tasks[0].location,'Локальная версия')
   await logout()
   await checkLocalCopy(false)
   await start(true)
@@ -276,7 +300,7 @@ try {
   await button('Войти').waitFor()
   assert.equal((await state()).me,null)
   assert.deepEqual(errors,[])
-  console.log('Mobile: offline cold start, saved edits across restarts, blocked edge, lost reply, logout and shared device passed.')
+  console.log('Mobile: offline cold start, saved edits across restarts, blocked edge, lost reply, conflict resolution, logout and shared device passed.')
 } catch(error) {
   if (page && !page.isClosed()) await shot('failed').catch(()=>{})
   console.error('Test traffic counts:',changes.length,reads.length,'browser errors:',errors)

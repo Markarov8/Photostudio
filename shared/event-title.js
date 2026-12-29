@@ -20,13 +20,16 @@ const forms = [
   [/(конференци|лекци|презентаци|церемони|дискусси|экскурси|(?:фото)?сесси|акци)(?:я|и|ю|ей)/u, '$1я', 'ая'],
   [/(встреч|выставк|ярмарк|линейк|план[её]рк|олимпиад)(?:а|и|у|е|ой)/u, '$1а', 'ая'],
   [/(совещани|собрани|заседани|открыти|закрыти|вручени|награждени|выступлени|обсуждени)(?:е|и|я|ю|ем)/u, '$1е', 'ое'],
-  [/(концерт|форум|праздник|семинар|турнир|мастер-класс|хакатон|марафон|конкурс|финал|бал|матч|интенсив|спринт)(?:[аеу]|ом)?/u, '$1', 'ый'],
+  [/(концерт|форум|праздник|семинар|турнир|мастер-класс|хакатон|марафон|конкурс|финал|бал|матч|интенсив|спринт|тренинг|брифинг|воркшоп|съезд)(?:[аеу]|ом)?/u, '$1', 'ый'],
+  [/(день|дня|дню|дне|дн[её]м) открытых дверей/u, 'день открытых дверей', 'ый'],
+  [/(заняти|соревновани|состязани|испытани)(?:я|й|ях|ям|ями)/u, '$1я', 'ые'],
   [/(кругл(?:ый|ого|ом|ому) стол(?:а|е|у)?)/u, 'круглый стол', 'ый'],
   [/(фестивал|спектакл)(?:ь|я|е|ю|ем)/u, '$1ь', 'ый']
 ]
 const event = new RegExp('(?<![\\p{L}-])(?:\\p{L}+-)*(?:' + forms.map(([pattern]) => pattern.source).join('|') + ')(?![\\p{L}-])', 'iu')
 const ordinal = /^(?:[IVXLCDM]+|\d+(?:-[яей])?)$/u
-const modifier = /(?:\p{L}+-)*\p{L}{2,}(?:ой|ей|ую|юю|ом|ем|ого|его|ому|ему|ый|ий|ая|яя|ое|ее)/u
+// Common request nouns end in -ие just like some plural adjectives.
+const modifier = /(?!(?:проведение|освещение|обеспечение|сопровождение|мероприятие) )(?:\p{L}+-)*\p{L}{2,}(?:ой|ей|ую|юю|ом|ем|ого|его|ому|ему|ый|ий|ая|яя|ое|ее|ые|ие|ых|их|ыми|ими)/u
 const adjective = new RegExp('^' + modifier.source + '$', 'iu')
 export const eventStart = new RegExp(' +(?:[IVXLCDM]+ +)?(?:' + modifier.source + ' +){0,3}' + event.source, 'iu')
 const capitalize = text => text.slice(0, 1).toUpperCase() + text.slice(1)
@@ -45,7 +48,8 @@ function nominative(text, noun) {
   const [pattern, replacement, adj] = forms[noun.slice(1).findIndex(Boolean)]
   const head = noun[0].replace(new RegExp(pattern.source + '$', 'iu'), replacement)
   if (head.toLowerCase() === noun[0].toLowerCase()) return text
-  const modifiers = words.map(word => word.replace(/(?:ой|ей|ую|юю|ом|ем|ого|его|ому|ему)$/iu, (suffix, offset) => {
+  const modifiers = words.map(word => word.replace(/(?:ой|ей|ую|юю|ом|ем|ого|его|ому|ему|ых|их|ыми|ими)$/iu, (suffix, offset) => {
+    if (adj === 'ые' && /^и/iu.test(suffix)) return 'ие'
     if (/^е/iu.test(suffix) && adj === 'ое') return 'ее'
     if (/^(?:ей|юю)$/iu.test(suffix) && adj === 'ая' && /н/iu.test(word[offset - 1])) return 'яя'
     if (adj === 'ый' && /[гкхжчшщ]/iu.test(word[offset - 1])) return 'ий'
