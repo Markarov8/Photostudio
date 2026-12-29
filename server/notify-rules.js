@@ -19,10 +19,11 @@ export function changeKind(before, task, user, pinned) {
   if (!before) {
     if (task.status !== 'open') return
     if (assigned) return 'assigned'
-    if (user.director || canCover(task, user)) return 'new'
+    if (user.director || pinned || canCover(task, user)) return 'new'
     return
   }
-  const watched = assigned || pinned || user.director || roles.some(role => mine(before, role, user))
+  const watched = assigned || pinned || user.director || user.id === task.createdBy ||
+    roles.some(role => mine(before, role, user))
   if (task.status === 'cancelled') {
     if (before.status !== 'cancelled' && watched) return 'cancelled'
     return
@@ -33,10 +34,14 @@ export function changeKind(before, task, user, pinned) {
     return 'available'
   }
   if (user.director && covered(task) && !covered(before)) return 'covered'
-  const details = ['title', 'date', 'time', 'location', 'photo', 'video', 'status', 'archive', 'clarified']
-  if ((watched || canCover(task, user)) && details.some(key => task[key] !== before[key])) return 'changed'
-  if (watched && ['contact', 'customer', 'kind', 'notes'].some(key => task[key] !== before[key])) return 'changed'
-  if (watched && roles.some(role => teamChanged(before, task, role))) return 'changed'
+  const audience = watched || canCover(task, user)
+  if (audience && ['date', 'time', 'endDate', 'endTime'].some(key => task[key] !== before[key])) return 'rescheduled'
+  if (watched && (task.comments?.length ?? 0) > (before.comments?.length ?? 0)) return 'comment'
+  if (watched && roles.some(role => teamChanged(before, task, role))) return 'claimed'
+  const details = ['title', 'location', 'photo', 'video', 'status', 'classId', 'clarified', 'cover', 'globalPin']
+  if (audience && details.some(key => task[key] !== before[key])) return 'changed'
+  if (watched && ['contact', 'customer', 'archive', 'notes'].some(key => task[key] !== before[key])) return 'changed'
+  if (watched && JSON.stringify(task.archives) !== JSON.stringify(before.archives)) return 'changed'
 }
 
 export function reminderKind(task, user, pinned) {

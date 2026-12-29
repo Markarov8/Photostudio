@@ -1,0 +1,130 @@
+details.reminder-panel {
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.reminder-panel summary {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 14px;
+  font-size: 14px;
+  list-style: none;
+}
+.reminder-panel summary::-webkit-details-marker {
+  display: none;
+}
+.reminder-panel[open] summary {
+  margin-bottom: 0;
+}
+.reminder-panel summary > span {
+  flex: 1;
+  min-width: 0;
+}
+.reminder-panel summary small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 450;
+}
+.reminder-panel summary svg {
+  color: var(--muted);
+}
+.reminder-panel summary svg:last-child {
+  width: 16px;
+  transition: transform 0.15s;
+}
+.reminder-panel[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.reminder-panel[open] summary svg:first-child {
+  color: var(--accent);
+}
+.reminder-body {
+  padding: 0 14px 14px;
+  display: grid;
+  gap: 12px;
+  container-type: inline-size;
+}
+.reminder-warning {
+  color: var(--amber);
+}
+.reminder-chips {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.reminder-chips button {
+  min-height: 35px;
+  font-size: 13px;
+  border-radius: 9px;
+  background: var(--soft);
+  padding: 6px 12px;
+  gap: 4px;
+}
+.reminder-chips button[aria-pressed='true'] {
+  background: var(--peach);
+  color: var(--accent);
+}
+.reminder-chips button svg {
+  width: 14px;
+  height: 14px;
+}
+.reminder-custom {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) minmax(100px, 1.5fr) auto;
+  gap: 7px;
+}
+.reminder-custom .outline {
+  gap: 5px;
+  font-size: 13px;
+  padding: 6px 12px;
+}
+.reminder-body > .row {
+  justify-content: space-between;
+}
+.reminder-kinds {
+  padding: 0 14px 8px;
+}
+.reminder-kinds button {
+  justify-content: space-between;
+  text-align: left;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  min-height: 43px;
+  padding: 8px 0;
+  font-size: 13px;
+  font-weight: 490;
+}
+.reminder-kinds button span {
+  display: flex;
+  align-items: center;
+  width: 34px;
+  height: 21px;
+  padding: 3px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  background: var(--faint);
+}
+.reminder-kinds button span::before {
+  content: '';
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+.reminder-kinds [aria-checked='true'] span {
+  background: var(--red);
+}
+.reminder-kinds [aria-checked='true'] span::before {
+  transform: translateX(13px);
+}
+@container (max-width: 330px) {
+  .reminder-custom button span {
+    display: none;
+  }
+  .reminder-custom .outline {
+    padding-inline: 8px;
+  }
+}

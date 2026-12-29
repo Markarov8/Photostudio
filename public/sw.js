@@ -52,9 +52,14 @@ const messages = {
     unassigned: 'С вас сняли назначение',
     covered: 'Все исполнители назначены',
     changed: 'Карточка съёмки обновлена',
+    rescheduled: 'Дата или время съёмки изменились',
+    comment: 'Новый комментарий к съёмке',
+    claimed: 'Состав команды изменился',
     cancelled: 'Съёмка отменена',
     reminder: 'Напоминание о предстоящей съёмке',
     unclaimed: 'Съёмка скоро. Не хватает исполнителей',
+    startsNow: 'Съёмка начинается',
+    needsHelpNow: 'Съёмка начинается. Не хватает исполнителей',
     open: 'Открыть карточку',
   },
   en: {
@@ -64,19 +69,25 @@ const messages = {
     unassigned: 'You were removed from a shoot',
     covered: 'All roles are filled',
     changed: 'Shoot details updated',
+    rescheduled: 'Shoot date or time changed',
+    comment: 'New comment on a shoot',
+    claimed: 'Shoot team updated',
     cancelled: 'Shoot cancelled',
     reminder: 'Upcoming shoot reminder',
     unclaimed: 'A shoot is coming up and still needs coverage',
+    startsNow: 'Shoot starts now',
+    needsHelpNow: 'A shoot starts now and still needs coverage',
     open: 'Open details',
   },
 }
 
 self.addEventListener('push', event => {
-  const { taskId, kind, language, pinned } = event.data.json()
+  const { taskId, kind, language, pinned, atStart } = event.data.json()
   if (!Number.isSafeInteger(taskId) || taskId < 1) return
   const lang = language === 'en' ? 'en' : 'ru'
   const text = messages[lang]
-  event.waitUntil(self.registration.showNotification(text[kind] || text.changed, {
+  const title = atStart ? (kind === 'unclaimed' ? text.needsHelpNow : text.startsNow) : text[kind]
+  event.waitUntil(self.registration.showNotification(title || text.changed, {
     lang, body: text.open + ' · #' + taskId, icon: '/icon-192.png',
     tag: 'task-' + taskId, renotify: true, requireInteraction: pinned === true,
     data: { taskId },

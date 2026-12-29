@@ -67,7 +67,9 @@ export function createPush({ db, demo, send = sendNotification }) {
   // Never send a stale alert when the state has changed during an outage.
   const due = db.prepare(`
     SELECT q.id,q.attempts,q.expires,d.sessionId,d.endpoint,d.keys,n.taskId,n.kind,p.language,
-      EXISTS(SELECT 1 FROM pins WHERE userId=n.userId AND taskId=n.taskId) AS pinned
+      (EXISTS(SELECT 1 FROM pins WHERE userId=n.userId AND taskId=n.taskId) OR
+        EXISTS(SELECT 1 FROM tasks WHERE id=n.taskId AND json_extract(data, '$.globalPin')=1)) AS pinned,
+      n.reminderKey
     FROM pushQueue q JOIN pushDevices d ON q.sessionId=d.sessionId
       JOIN sessions s ON s.id=d.sessionId
       JOIN notifications n ON n.id=q.noticeId AND n.userId=s.userId
@@ -84,6 +86,7 @@ export function createPush({ db, demo, send = sendNotification }) {
     // A lock screen should never show the customer's text, name or contacts.
     const payload = JSON.stringify({
       taskId: job.taskId, kind: job.kind, language: job.language, pinned: !!job.pinned,
+      atStart: job.reminderKey?.endsWith(':0') || undefined,
     })
     try {
       await send(subscription, payload, {

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { once } from 'node:events'
 import { generateRequestDetails, generateVAPIDKeys } from 'web-push'
@@ -53,10 +53,10 @@ async function fixture(t, { send, demo = false } = {}) {
     app.db.prepare('INSERT INTO sessions(id,userId,expires) VALUES(?,?,?)')
       .run(digest('tablet'), 2, Date.now() + 30 * DAY)
   }
-  async function request(login, path, body, expected = 200) {
+  async function request(login, path, body, expected = 200, headers = {}) {
     const response = await fetch(origin + '/api/' + path, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { cookie: (demo ? 'kadr_demo=' : 'kadr=') + login, 'content-type': 'application/json' },
+      headers: { ...headers, cookie: (demo ? 'kadr_demo=' : 'kadr=') + login, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
     const result = await response.json()
@@ -123,16 +123,16 @@ test('one photographer maintains coverage after a teammate leaves, only the last
   await request('photo', path, { role: 'photo', take: true })
   const shared = await request('second', path, { role: 'photo', take: true })
   assert.deepEqual(shared.photoIds, [2, 6])
-  assert.deepEqual(await kinds('director'), ['changed', 'covered', 'new'])
-  assert.deepEqual(await kinds('photo'), ['changed', 'new'])
+  assert.deepEqual(await kinds('director'), ['claimed', 'covered', 'new'])
+  assert.deepEqual(await kinds('photo'), ['claimed', 'new'])
   assert.deepEqual(await kinds('both'), ['new'])
   const remaining = await request('photo', path, { role: 'photo', take: false })
   assert.deepEqual(remaining.photoIds, [6])
-  assert.deepEqual(await kinds('second'), ['changed', 'new'])
+  assert.deepEqual(await kinds('second'), ['claimed', 'new'])
   await tick(Date.parse('2090-11-15T06:00Z'))
-  assert.deepEqual(await kinds('second'), ['reminder', 'changed', 'new'])
+  assert.deepEqual(await kinds('second'), ['reminder', 'claimed', 'new'])
   assert.deepEqual(await kinds('both'), ['new'])
-  assert.deepEqual(await kinds('director'), ['changed', 'changed', 'covered', 'new'])
+  assert.deepEqual(await kinds('director'), ['claimed', 'claimed', 'covered', 'new'])
   await request('second', path, { role: 'photo', take: false })
   assert.equal((await kinds('photo'))[0], 'available')
   assert.equal((await kinds('director'))[0], 'available')
@@ -158,7 +158,7 @@ test('all four assignees receive assignment and reminders, removal and cancellat
     assert.deepEqual(await kinds(login), ['unassigned', 'reminder', 'assigned', 'new'])
   }
   for (const login of ['photo', 'both']) {
-    assert.deepEqual(await kinds(login), ['cancelled', 'reminder', 'changed', 'reminder', 'assigned', 'new'])
+    assert.deepEqual(await kinds(login), ['cancelled', 'reminder', 'claimed', 'reminder', 'assigned', 'new'])
   }
 })
 
@@ -345,4 +345,135 @@ test('demo accepts no external push subscriptions', async t => {
   assert.ok(state.notifications.some(n => n.kind === 'new'))
   await request('demo', 'preferences', preferences, 403)
   await request('demo', 'subscribe', { subscription: subscription('https://web.push.apple.com/test') }, 403)
+})
+
+test('partial settings merge with legacy rows and offline replays never reset newer navigation or reminders', async t => {
+  const { request, state, restart, db } = await fixture(t)
+  db.prepare('INSERT INTO preferences(userId,language,channel,reminders) VALUES(2,?,?,?)').run('en', 'inapp', 0)
+  const original = (await state('photo')).preferences
+  assert.deepEqual(original, {
+    language: 'en', channel: 'inapp', reminders: false,
+    home: 'board', order: ['board', 'mine', 'calendar', 'history', 'team'], mutedKinds: [], reminderMinutes: [1440, 60],
+  })
+  const old = { language: 'ru', channel: 'inapp', reminders: true }
+  const header = { 'Idempotency-Key': randomUUID() }
+  const update = { home: 'calendar', order: [...original.order].reverse(), mutedKinds: ['changed', 'new'] }
+  await request('photo', 'preferences', update)
+  await request('tablet', 'preferences', old, 200, header)
+  await request('photo', 'preferences', { reminderMinutes: [0, 1440, 17], language: 'en' })
+  const { id } = await request('director', 'tasks', shoot)
+  const queued = { taskId: id, minutes: [30, 12] }
+  const change = { 'Idempotency-Key': randomUUID() }
+  await request('tablet', 'reminders', queued, 200, change)
+  await request('photo', 'reminders', { taskId: id, minutes: [] })
+  await restart()
+  await request('tablet', 'preferences', old, 200, header)
+  await request('tablet', 'reminders', queued, 200, change)
+  const saved = await state('tablet')
+  assert.deepEqual(saved.preferences, { ...old, ...update, language: 'en', reminderMinutes: [1440, 17, 0] })
+  assert.deepEqual(saved.taskReminders, { [id]: [] })
+  const other = await state('second')
+  assert.deepEqual(other.taskReminders, {})
+  assert.deepEqual(other.preferences.order, original.order)
+  assert.equal(other.preferences.home, 'board')
+  for (const body of [
+    {}, { home: 'settings' }, { order: ['team'] }, { order: Array(5).fill('board') }, { mutedKinds: ['other'] },
+    { mutedKinds: ['new', 'new'] }, { reminderMinutes: [1.5] }, { reminderMinutes: [-10] },
+    { reminderMinutes: [5, 5] }, { reminderMinutes: [525601] }, { reminderMinutes: Array.from({ length: 33 }, (_, i) => i) },
+  ]) await request('photo', 'preferences', body, 400)
+  await request('photo', 'reminders', { taskId: id, minutes: ['30'] }, 400)
+  await request('photo', 'reminders', { taskId: 9001, minutes: [] }, 404)
+  await request('stranger', 'reminders', queued, 401)
+  assert.deepEqual((await state('photo')).preferences, saved.preferences)
+})
+
+test('custom minute, hour and week schedules, silence and inheritance are independent per user and task', async t => {
+  const { request, tick, state, restart } = await fixture(t)
+  const start = Date.parse('2090-11-15T07:00Z')
+  const event = { ...shoot, date: '2090-11-15', time: '10:00', endDate: '2090-11-17', endTime: '17:00' }
+  const a = await request('director', 'tasks', event)
+  const b = await request('director', 'tasks', event)
+  const c = await request('director', 'tasks', event)
+  const d = await request('director', 'tasks', event)
+  for (const task of [a, b, c, d]) {
+    await request('director', 'tasks/' + task.id, { photoIds: [2], updatedAt: task.updatedAt })
+  }
+  const minute = 60000
+  await request('photo', 'preferences', { reminderMinutes: [0, 1, 180, 10080] })
+  await request('photo', 'reminders', { taskId: b.id, minutes: [2, 1, 0] })
+  await request('photo', 'reminders', { taskId: c.id, minutes: [] })
+  await request('photo', 'reminders', { taskId: d.id, minutes: [99] })
+  await request('photo', 'reminders', { taskId: d.id, minutes: null })
+  await request('video', 'preferences', { reminderMinutes: [] })
+  await request('video', 'reminders', { taskId: b.id, minutes: [1] })
+  const reminders = async (login, task) => (await state(login)).notifications
+    .filter(item => item.taskId === task.id && item.kind === 'reminder')
+    .map(item => (start - Date.parse(item.createdAt)) / minute)
+  await tick(start - 7 * DAY - 1)
+  assert.deepEqual(await reminders('photo', a), [])
+  await tick(start - 7 * DAY)
+  await restart()
+  await tick(start - 7 * DAY + 20000)
+  for (const offset of [180, 99, 2, 1, 0]) {
+    await tick(start - offset * minute)
+    await tick(start - offset * minute + 20000)
+  }
+  await tick(start + DAY)
+  assert.deepEqual(await reminders('photo', a), [0, 1, 180, 10080])
+  assert.deepEqual(await reminders('photo', b), [0, 1, 2])
+  assert.deepEqual(await reminders('photo', c), [])
+  assert.deepEqual(await reminders('photo', d), [0, 1, 180, 10080])
+  assert.equal((await state('photo')).taskReminders[d.id], undefined)
+  assert.deepEqual(await reminders('video', b), [1])
+  assert.deepEqual(await reminders('video', a), [])
+})
+
+test('reschedules, comments, archives and shared pin changes are routed by type and preference', async t => {
+  const { request, state, kinds, tick } = await fixture(t)
+  await request('photo', 'preferences', { mutedKinds: ['new', 'changed', 'comment', 'reminder', 'unclaimed'] })
+  await request('video', 'preferences', { mutedKinds: ['rescheduled', 'cancelled'], reminderMinutes: [0] })
+  let task = await request('director', 'tasks', { ...shoot, date: '2090-11-15', time: '10:00' })
+  const update = async change => {
+    task = await request('director', 'tasks/' + task.id, { updatedAt: task.updatedAt, ...change })
+  }
+  await update({ globalPin: true })
+  await update({ time: '11:00' })
+  await update({ endDate: '2090-11-17', endTime: '17:00' })
+  await update({ comment: 'Bring a tripod' })
+  await update({ archives: ['one'] })
+  await update({ archives: ['one', 'two'] })
+  await tick(Date.parse('2090-11-15T07:00Z'))
+  await tick(Date.parse('2090-11-15T08:00Z'))
+  await update({ status: 'cancelled' })
+  assert.deepEqual(await kinds('photo'), ['cancelled', 'rescheduled', 'rescheduled'])
+  assert.deepEqual(await kinds('video'), ['reminder', 'changed', 'changed', 'comment', 'changed'])
+  assert.deepEqual((await state('video')).pins, [])
+})
+
+test('push filters cancel pending retries and keep zero-minute reminders deliverable for shared pins', async t => {
+  const calls = []
+  const { request, db, tick } = await fixture(t, {
+    async send(sub, payload, options) {
+      calls.push({ payload: JSON.parse(payload), ttl: options.TTL })
+    },
+  })
+  const base = Date.now() + DAY
+  const when = new Date(base + 3 * hour).toISOString()
+  const start = Date.parse(when.slice(0, 16) + ':00+03:00')
+  await request('video', 'preferences', { ...preferences, reminderMinutes: [10, 0] })
+  await request('video', 'subscribe', { subscription: subscription('https://web.push.apple.com/test') })
+  const task = await request('director', 'tasks', {
+    ...shoot, globalPin: true, date: when.slice(0, 10), time: when.slice(11, 16),
+  })
+  const pending = () => db.prepare('SELECT COUNT(*) AS count FROM pushQueue').get().count
+  assert.equal(pending(), 1)
+  await request('video', 'preferences', { mutedKinds: ['new'] })
+  assert.equal(pending(), 0)
+  await tick(start - 10 * 60000)
+  await tick(start + 22500)
+  await tick(start + 31000)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].payload, { taskId: task.id, kind: 'reminder', language: 'en', pinned: true })
+  assert.deepEqual(calls[1].payload, { ...calls[0].payload, atStart: true })
+  assert.equal(calls[1].ttl, 38)
 })
