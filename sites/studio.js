@@ -28,12 +28,12 @@ export function initial() {
   }
 }
 
-export function view(s, tasks, revision, intake) {
+export function view(s, tasks, revision, intake, delta) {
   const { studioId, allowRequests, timeZone, classes, roleNames, users, preferences, pins, notifications, taskReminders } = s
   const base = { hosted: true, demo: false, studioId, revision, timeZone, allowRequests, me: null }
   if (intake) return base
-  const active = new Set(tasks.map(a => a.id))
-  return { ...base, me: users[0], classes, roleNames, users, preferences, taskReminders, tasks,
+  const active = new Set(delta ? s.visibleRefs : tasks.map(a => a.id))
+  return { ...base, me: users[0], classes, roleNames, users, preferences, taskReminders, tasks, ...(delta && { delta }),
     pins: pins.filter(id => active.has(id)), notifications: notifications.filter(n => active.has(n.taskId)),
     sessionExpiresAt: Date.now() + 86400000, pushEnabled: false, vapidKey: '' }
 }

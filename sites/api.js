@@ -28,6 +28,29 @@ async function payload(req) {
   if (!value || Array.isArray(value) || typeof value !== 'object') fail(400, 'invalid')
   return value
 }
+// A bounded list of changed IDs lives in the same versioned workspace row.
+// Returning to a very old snapshot simply performs a full read.
+function remember(s, tasks, revision, changed) {
+  const active = new Set(tasks.filter(t => !t.deleted).map(t => t.id))
+  const refs = new Set([...s.pins, ...s.notifications.map(n => n.taskId)])
+  s.visibleRefs = [...refs].filter(id => active.has(id))
+  s.taskCount = active.size
+  s.recent = changed.length > 75 ? [] :
+    [[revision, changed.map(t => t.id)], ...(s.recent || [])].slice(0, 16)
+}
+
+function changesAfter(s, revision, header = '') {
+  if (!header || !s.recent || header.length > 2048 || !/^[a-f0-9-]{36}(?:,[1-9]\d{0,15})*$/.test(header)) return
+  const [from, ...forced] = header.split(',')
+  const ids = new Set(forced.map(Number))
+  if (from !== revision) {
+    const index = s.recent.findIndex(([key]) => key === from)
+    if (index < 0) return
+    for (const [, update] of s.recent.slice(0, index + 1)) for (const id of update) ids.add(id)
+  }
+  if (ids.size <= 75) return { from, ids: [...ids] }
+}
+
 async function execute(req, db) {
   // Only the authenticated Sites gateway supplies the scoped owner ID.
   const owner = req.headers.get('oai-authenticated-user-id')
@@ -60,6 +83,24 @@ async function execute(req, db) {
     if (get && (path === 'intake' || !nextCheck || Date.now() < nextCheck)) {
       if (conditional === revision) return unchanged()
       if (path === 'intake') return json(view(s, [], revision, true))
+      const delta = changesAfter(s, revision, headers.get('X-Studio-Tasks'))
+      if (delta) {
+        const { from, ids } = delta
+        let changed = []
+        if (ids.length) {
+          const slots = ids.map(() => '?').join(',')
+          const [rows, stamp] = await db.batch([
+            db.prepare('SELECT body FROM shoots WHERE owner=? AND deleted=0 AND id IN (' + slots + ') ORDER BY id DESC').bind(owner, ...ids),
+            db.prepare('SELECT revision FROM workspaces WHERE owner=?').bind(owner),
+          ])
+          if (stamp.results[0].revision !== revision) continue
+          changed = rows.results.map(row => JSON.parse(row.body))
+        }
+        const found = new Set(changed.map(t => t.id))
+        return json(view(s, changed, revision, false, {
+          from, removed: ids.filter(id => !found.has(id)), total: s.taskCount
+        }))
+      }
     }
     if (!get && path === 'parse') return json(parse(body))
     if (key) {
@@ -83,6 +124,7 @@ async function execute(req, db) {
     const next = reminders(s, tasks)
     // Each batch is one transaction. If a simultaneous edit won the update,
     // the revision guard makes ALL of our other writes no-ops.
+    remember(s, tasks, revision, changed)
     const token = crypto.randomUUID()
     const writes = [
       db.prepare('UPDATE workspaces SET revision=?,data=?,nextCheck=? WHERE owner=? AND revision=?')

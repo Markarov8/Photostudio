@@ -281,7 +281,7 @@ async function drain(snapshot: State, book: Book, scope: Scope, immediate?: Chan
     if (immediate === o) reply = result
     if ((o.path === 'tasks' || o.path === 'request') && o !== immediate) book.aliases[o.localId] = result.id
     if (result.updatedAt && o !== immediate) book.versions[revision(o)] = result.updatedAt
-    if (!snapshot.hosted && snapshot.me) {
+    if (snapshot.me) {
       const base = snapshot.taskBase || snapshot.revision
       if (base) {
         const next = o.path.startsWith('tasks') ? base + ',' + result.id : base
@@ -311,7 +311,7 @@ async function reconcile(scope: Scope, cached?: State) {
   if (valid(cached)) {
     if (cached.revision) headers['X-Studio-Revision'] = cached.revision
     const base = cached.taskBase || cached.revision
-    if (base && scope === 'state' && cached.me && !cached.hosted && cached.tasks) headers['X-Studio-Tasks'] = base
+    if (base && scope === 'state' && cached.me && cached.tasks) headers['X-Studio-Tasks'] = base
   }
   const value = await network<StateResponse | undefined>(scope, undefined, headers)
   if (!value?.delta) return value

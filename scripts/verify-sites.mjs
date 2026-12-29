@@ -33,6 +33,10 @@ try {
   const shot = async name => {
     if (process.env.STUDIO_SNAPSHOTS) await page.screenshot({path:process.env.STUDIO_SNAPSHOTS+'/site-'+name+'.png',animations:'disabled'})
   }
+  const changes = []
+  page.on('response', r => {
+    if (r.url().endsWith('/api/state') && r.status() === 200) changes.push(r.json().catch(() => ({})))
+  })
   await page.goto(url)
   const paste = page.getByText('Заполнить из письма',{exact:true})
   await paste.waitFor()
@@ -54,6 +58,7 @@ try {
   assert.match(await panel.locator('.inlineRow.customer').textContent(),/Институт прокуратуры/)
   await panel.getByRole('button',{name:'Взять съёмку'}).click()
   await panel.getByText('Отказаться',{exact:true}).waitFor()
+  assert.ok((await Promise.all(changes)).some(value => value.delta && value.tasks?.length === 1))
   await page.reload()
   const card = page.locator('article').filter({hasText:'Занятия'})
   await card.waitFor()
