@@ -17,10 +17,22 @@ if (self.__KADR_STATIC) {
     await self.clients.claim()
   })()))
 
+  self.addEventListener('message', event => {
+    if (event.data?.type !== 'kadr-offline-status' || !event.ports[0]) return
+    const reply = ready => event.ports[0].postMessage({ ready })
+    event.waitUntil((async () => {
+      const cache = await caches.open(name)
+      const saved = new Set((await cache.keys()).map(req => new URL(req.url).pathname))
+      reply(Object.keys(files).every(path => saved.has(path)))
+    })().catch(() => reply(false)))
+  })
+
   async function loadPage(request) {
-    // Serve a fresh entry point when online. Don't wait for the OS network
-    // timeout if the phone is on Wi-Fi but the studio server is unreachable.
-    if (self.navigator.onLine !== false) {
+    // An installed Site already has its matching public shell and bundles.
+    // Boot directly from them even on Wi-Fi with no route to the host. A
+    // normal service worker update installs the next verified release. The
+    // browser still sends private API requests to the real host, uncached.
+    if (!offlinePage && self.navigator.onLine !== false) {
       try {
         const response = await fetch(request, { cache: 'no-cache', signal: AbortSignal.timeout(2200) })
         if (response.status < 500) return response

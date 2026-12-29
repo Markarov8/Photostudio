@@ -74,7 +74,7 @@ export function Inline({ task: a, change }: { task: Task; change: (p: Partial<Ta
   function start(key: Edit) { set(key); update(a) }
   async function save() {
     if (!edit || busy || (edit === 'when' && invalidRange(draft))) return
-    if (draft.updatedAt !== a.updatedAt) {
+    if ((data.sync?.versions?.[draft.updatedAt] || draft.updatedAt) !== a.updatedAt) {
       notify(t('Карточка изменилась. Скопируйте правку и откройте поле заново.', 'This shoot changed. Copy your edit and reopen the field.'), true)
       return
     }

@@ -11,6 +11,10 @@ export function database() {
   for (const { tag } of JSON.parse(readFileSync(new URL('meta/_journal.json', folder))).entries) {
     sqlite.exec(readFileSync(new URL(tag + '.sql', folder),'utf8'))
   }
+  return adapter(sqlite)
+}
+
+export function adapter(sqlite) {
   const counts = { shootRows: 0, shootQueries: 0, statements: 0 }
   const DB = {
     prepare(sql) {

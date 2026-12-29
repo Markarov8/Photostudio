@@ -1,3 +1,4 @@
+import { localOptions } from './localOptions'
 import { DateInput } from './DateInput'
 import { useState } from 'react'
 import {
@@ -359,9 +360,9 @@ export function Board({
 }: Tools & { search: string }) {
   const { t, l, open, today, data } = useStudio()
   const [expanded, expand] = useState(false)
-  const [mode, setMode] = useState(localStorage.getItem('kadr-view') || 'board')
+  const [mode, setMode] = useState(localOptions.getItem('kadr-view') || 'board')
   function view(s: string) {
-    localStorage.setItem('kadr-view', s)
+    localOptions.setItem('kadr-view', s)
     setMode(s)
   }
   const calendar = page === 'calendar',

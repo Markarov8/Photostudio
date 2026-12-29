@@ -113,6 +113,7 @@ export function SyncBar() {
   const s = data.sync
   if (!s) return null
   const conflict = s.items.some((c) => c.error)
+  const sending = data.hosted && !s.offline && !conflict && !!s.items.length
   if (s.storage === false)
     return (
       <small>
@@ -124,18 +125,18 @@ export function SyncBar() {
     )
   if (!s.offline && !s.items.length) return null
   return (
-    <div className={'syncBar' + (conflict ? ' conflict' : '')} aria-live="polite">
+    <div className={'syncBar' + (conflict ? ' conflict' : sending ? ' sending' : '')} aria-live="polite">
       {conflict ? <TriangleAlert /> : s.offline ? <CloudOff /> : <CloudUpload />}
       <span className="grow">
         {conflict
           ? t('Конфликт синхронизации', 'Sync conflict')
           : s.offline
             ? t('Нет связи · Работа на устройстве', 'Offline · Working locally')
-            : t('Ожидание синхронизации', 'Awaiting sync')}
+            : sending ? t('Отправляем', 'Sending') : t('Ожидание синхронизации', 'Awaiting sync')}
         {!!s.items.length && <> · {s.items.length}</>}
       </span>
       <button className="textBtn" onClick={() => open('sync')}>
-        {t('Открыть очередь', 'Open queue')}
+        {sending ? t('Очередь','Queue') : t('Открыть очередь', 'Open queue')}
       </button>
     </div>
   )

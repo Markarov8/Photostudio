@@ -335,6 +335,7 @@ test('signing out clears the private snapshot even though the application shell 
   await page.context().setOffline(true)
   const reload = await page.reload()
   expect(reload?.fromServiceWorker()).toBe(true)
-  await expect(page.getByText('Нет связи. Повторить')).toBeVisible()
+  await expect(page.getByText('Нет связи с фотостудией')).toBeVisible()
+  await expect(page.getByRole('button',{name:'Повторить'})).toBeVisible()
   await expect(page.locator('article')).toHaveCount(0)
 })

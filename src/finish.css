@@ -6,9 +6,6 @@
   --canvas: light-dark(#f6f7fa,#15191d);
   --surface: light-dark(#fff,#202529);
   --shadow: 0 2px 6px #18204404;
-  --thumb: color-mix(in srgb,var(--brand) 50%,var(--line));
-  --rail: linear-gradient(165deg, color-mix(in srgb,var(--brand) 40%,var(--surface)),var(--brand));
-  --railSize: 10px;
 }
 :root[data-palette=sky]{--brand:#4168d9}
 :root[data-palette=lagoon],:root[data-palette=dark]{--brand:#097e71}
@@ -27,17 +24,32 @@
   --canvas:color-mix(in srgb,var(--brand) 2%,light-dark(#f7f8fb,#15181b));
   --hover:color-mix(in srgb,var(--brand) 5%,var(--surface));
 }
-:root[data-rail=prism], .rails .prism{--rail:linear-gradient(180deg,#818cf8,#2cbaa6,#e79a50,#dc6191)}
-:root[data-rail=line], .rails .line{--rail:linear-gradient(var(--muted),var(--faint));--railSize:6px}
+/* Each sample starts from the same defaults, independent of the active rail. */
+:root, .rails i {
+  --rail: linear-gradient(165deg, color-mix(in srgb,var(--brand) 40%,var(--surface)),var(--brand));
+  --railSize: 10px;
+  --thumb: var(--accent);
+  --railWidth: auto;
+}
+:root[data-rail=prism], .rails .prism {
+  --rail: linear-gradient(180deg,#818cf8,#2cbaa6,#e79a50,#dc6191);
+  --thumb: #818cf8;
+}
+:root[data-rail=line], .rails .line {
+  --rail: linear-gradient(var(--muted),var(--faint));
+  --railSize: 6px;
+  --thumb: var(--muted);
+  --railWidth: thin;
+}
 @supports selector(::-webkit-scrollbar) {
   :is(html, body, body *):not(.miniViewport,.dial) {scrollbar-width:auto}
   ::-webkit-scrollbar{width:var(--railSize);height:var(--railSize)}
   ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
   ::-webkit-scrollbar-thumb{border:2px solid transparent;background:var(--rail) padding-box;border-radius:20px}
-  ::-webkit-scrollbar-thumb:hover{background:var(--accent) padding-box}
+  ::-webkit-scrollbar-thumb:hover{border-width:1px}
 }
 @supports not selector(::-webkit-scrollbar) {
-  :is(html, body, body *):not(.miniViewport,.dial) {scrollbar-color:var(--thumb) transparent;scrollbar-width:thin}
+  :is(html, body, body *):not(.miniViewport,.dial) {scrollbar-color:var(--thumb) transparent;scrollbar-width:var(--railWidth)}
 }
 /* Main navigation and board */
 body {font-size:16px}
@@ -255,7 +267,7 @@ dialog:has(.settingLayout){width:852px}
 .palettes button[aria-pressed=true] span{outline:2px solid var(--accent);outline-offset:2px}
 .rails,.menuLayout{display:grid;gap:8px;grid-template-columns:repeat(3,minmax(0,1fr))}
 .rails button {gap:10px;min-height:48px;border-radius:11px;background:var(--soft);border:1px solid transparent}
-.rails i {height:30px;width:calc(var(--railSize) - 3px);border-radius:5px;background:var(--rail)}
+.rails i {flex:none;height:30px;width:calc(var(--railSize) - 3px);border-radius:5px;background:var(--rail)}
 .rails [aria-pressed=true] {border-color:var(--accent);color:var(--accent)}
 .menuLayout {grid-template-columns:repeat(2,minmax(0,1fr))}
 .menuLayout [aria-pressed=false]{color:var(--faint);text-decoration:line-through}
@@ -314,3 +326,22 @@ input.dmyDate[aria-invalid=true]{border-color:var(--yellow)}
 .signInPassword>div{position:relative;display:flex}
 .signInPassword #studio-password{width:100%;padding-right:46px}
 .signInPassword .icon{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:36px;height:36px}
+
+/* A trusted device can reopen the encrypted calendar within the active session. */
+.standalone label.rememberDevice{display:flex;align-items:flex-start;gap:10px;font-size:13px;font-weight:550;line-height:1.45;cursor:pointer}
+.rememberDevice input[type="checkbox"]{margin:2px 0 0;flex-shrink:0;accent-color:var(--blue)}
+.rememberDevice small{display:block;color:var(--muted);font-size:12px;font-weight:450;margin-top:3px}
+.standalone .noConnection{max-width:390px;line-height:1.6}
+.standalone .noConnection p{color:var(--muted);margin:0}
+/* A short upload should not move the board or the user's next click. */
+.syncBar.sending{position:fixed;z-index:12;bottom:max(18px,env(safe-area-inset-bottom));right:18px;
+ margin:0;padding:8px 13px;border:1px solid var(--line);border-radius:20px;box-shadow:0 3px 14px #0001;
+ max-width:calc(100vw - 36px);gap:8px;animation:showSending .18s .55s both}
+.syncBar.sending svg{width:16px;height:16px}
+.syncBar.sending .textBtn{text-decoration:none}
+@keyframes showSending{0%{visibility:hidden;opacity:0}100%{visibility:visible;opacity:1}}
+@media(max-width:680px){.syncBar.sending{bottom:calc(80px + env(safe-area-inset-bottom));right:12px}}
+.deviceCopy{display:grid;gap:5px;border-top:1px solid var(--line);padding-top:14px}
+.deviceCopy label.switchLine{border:0;padding:0;gap:10px;font-weight:600}
+.deviceCopy small{color:var(--muted);line-height:1.55}
+.deviceCopy .textBtn{justify-self:start}

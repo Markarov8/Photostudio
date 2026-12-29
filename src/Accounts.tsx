@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Settings,
 } from 'lucide-react'
+import { deviceAccess } from './offline'
 import { SettingsContent } from './Appearance'
 import { noticeLabel } from './ReminderSettings'
 import { api, names, roles, useStudio, titleOf, mine, type User } from './model'
@@ -224,6 +225,53 @@ export function Member({ user }: { user?: User }) {
   )
 }
 
+function DeviceCopy() {
+  const { data, busy, run, t, l } = useStudio()
+  const enabled = !!data.sync?.personal
+  const [requested,request] = useState<boolean>()
+  const [ready, setReady] = useState<boolean>()
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    let cancelled = false
+    const channel = new MessageChannel()
+    setReady(undefined)
+    const timeout = setTimeout(() => setReady(false), 6000)
+    channel.port1.onmessage = event => {
+      clearTimeout(timeout)
+      if (!cancelled) setReady(!!event.data?.ready)
+    }
+    void navigator.serviceWorker?.ready.then(registration => {
+      if (!cancelled) registration.active?.postMessage({ type:'kadr-offline-status' },[channel.port2])
+    }).catch(()=>{if (!cancelled) setReady(false)})
+    return () => { cancelled=true; clearTimeout(timeout); channel.port1.close() }
+  }, [enabled,attempt])
+  if (data.sync?.storage === false) return <small>{t('Браузер запретил сохранение данных. Доступна работа с сетью.', 'Storage is blocked. Online use only.')}</small>
+  const expires = new Date(data.sessionExpiresAt).toLocaleString(l === 'ru' ? 'ru-RU' : 'en-GB', {
+    day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit',
+  })
+  return <section className="deviceCopy">
+    <label className="switchLine">
+      {t('Открывать без интернета','Open offline')}
+      <input type="checkbox" className="switchControl" role="switch" checked={requested ?? enabled} disabled={busy}
+        onChange={event => {
+          const value = event.target.checked
+          request(value)
+          void run(()=>deviceAccess(value)).finally(()=>request(undefined))
+        }}/>
+    </label>
+    <small role="status">{!enabled
+      ? t('На общем устройстве оставьте выключенным. Для повторного запуска понадобится сеть.', 'Leave off on shared devices. Reopening requires an internet connection.')
+      : ready === undefined ? t('Проверяем файлы на устройстве…','Checking files on this device…')
+      : ready ? t('Копия готова. Офлайн-доступ до ','Ready to open offline until ') + expires
+      : t('Установка не завершена. Проверьте соединение и свободное место.', 'Installation incomplete. Check your connection and free space.')}</small>
+    {enabled && ready === false && <button className="textBtn" onClick={()=>{
+      void navigator.serviceWorker?.register('/sw.js').then(reg=>reg.update()).catch(()=>{})
+      retry(n=>n+1)
+    }}>{t('Проверить ещё раз','Check again')}</button>}
+  </section>
+}
+
 export function Profile() {
   const { data, t, run, busy, open } = useStudio(),
     me = data.me
@@ -261,6 +309,7 @@ export function Profile() {
           {names(t).settings}
           <ChevronRight />
         </button>
+        {data.hosted && <DeviceCopy/>}
         <details>
           <summary>{t('Сменить пароль', 'Change password')}</summary>
           <form

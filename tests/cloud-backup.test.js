@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { api } from '../sites/api.js'
-import { provision } from './sites-fixture.js'
+import { adapter, provision } from './sites-fixture.js'
 import { configuration, expiredFiles, initialize, latest, makeBackup, publicKey, restore, startCloudBackup } from '../server/cloud-backup.js'
 
 const origin='https://studio.example.chatgpt.site'
@@ -88,6 +88,23 @@ test('Round-trip D1 migrations, users, passwords, shoots, receipts, history and 
     assert.deepEqual(account,await env.DB.prepare('SELECT * FROM team_accounts WHERE userId=1').bind().first())
     assert.equal(db.prepare('SELECT count(*) n FROM team_activity').get().n,report.counts.team_activity)
   } finally { db.close() }
+  // Use the restored file in isolation with the real worker. Test a new
+  // session, a calendar read and a write, not just physical table counts.
+  const recovered=adapter(new DatabaseSync(target))
+  try {
+    const signIn=await api(new Request(origin+'/api/login',{
+      method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(admin)
+    }),recovered)
+    assert.equal(signIn.status,200)
+    const cookie=signIn.headers.get('set-cookie').split(';')[0]
+    const state=await (await api(new Request(origin+'/api/state',{headers:{cookie}}),recovered)).json()
+    assert.equal(state.tasks.length,report.events)
+    assert.equal(state.users.length,report.accounts)
+    assert.equal((await api(new Request(origin+'/api/tasks',{
+      method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify(task)
+    }),recovered)).status,200)
+    assert.equal((await env.DB.prepare('SELECT count(*) n FROM shoots').bind().first()).n,202)
+  } finally { recovered.close() }
   assert.throws(()=>restore(path,cfg.key,target),/DEST_EXISTS/)
   assert.throws(()=>restore(path,randomBytes(32)))
   const bad=join(dir,'damaged.fsbk')
@@ -140,5 +157,5 @@ test('Keep all recent copies and last of each UTC day for 30 days, leave unrelat
   const now=Date.parse('2040-09-10T12:00:00Z')
   const name=h=>'studio-'+new Date(now-h*3600000).toISOString().replace(/[:.]/g,'-')+'-12345678.fsbk'
   const files=[0,1,44,45,54,55,80,81,744].map(name).concat(['manual.fsbk','status.json',name(800)+'.partial'])
-  assert.deepEqual(expiredFiles(files,now),[55,81,744].map(name))
+  assert.deepEqual(expiredFiles(files,now),[54,55,81,744].map(name))
 })

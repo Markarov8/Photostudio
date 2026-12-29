@@ -10,7 +10,8 @@ const state = async (p: Page): Promise<State> => (await p.request.get('/api/stat
 test('a text request becomes a reviewed shoot with two photographers, archive and personal history', async ({
   page,
 }) => {
-  const title = 'День науки ' + randomUUID().slice(0, 6)
+  const name = 'День науки ' + randomUUID().slice(0, 6)
+  const title = 'Конференция «' + name + '»'
   await page.goto('/')
   const d = dialog(page)
   await page.locator('.create').click()
@@ -19,7 +20,7 @@ test('a text request becomes a reviewed shoot with two photographers, archive an
     .getByLabel('Описание')
     .fill(
       '12 марта 2029 в 14:30 в ауд. 301 состоится конференция «' +
-        title +
+        name +
         '». Нужен фотограф. Заказчик Анна Иванова, +7 (999) 123-45-67.',
     )
   await btn(d, 'Заполнить карточку').click()

@@ -186,8 +186,9 @@ export function expiredFiles(files,now) {
   return [...files].sort().reverse().filter(file=>{
     if (!filePattern.test(file)) return false
     const time = Date.parse(file.slice(7,31).replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z/,'T$1:$2:$3.$4Z'))
-    if (!Number.isFinite(time) || time > now-48*ms) return false
+    if (!Number.isFinite(time)) return false
     const day = file.slice(7,17)
+    if (time > now-48*ms) { days.add(day); return false }
     if (time < now-30*24*ms || days.has(day)) return true
     days.add(day)
     return false
@@ -238,10 +239,17 @@ export function startCloudBackup(file,{ fetcher=fetch, every=5*60000 }={}) {
     }).finally(()=>{running=undefined})
     return running
   }
-  const timer = setInterval(tick,every)
-  timer.unref()
-  void tick()
-  return { tick, close:async()=>{clearInterval(timer); await running} }
+  let timer, closed = false
+  async function checkDue() {
+    await tick()
+    if (closed) return
+    const delay = last && Date.parse(last.at) + config.intervalMinutes*60000 - Date.now()
+    const next = delay > 0 ? Math.min(every,delay) : every
+    timer = setTimeout(checkDue,Math.max(1,next))
+    timer.unref()
+  }
+  void checkDue()
+  return { tick, close:async()=>{closed=true; clearTimeout(timer); await running} }
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
@@ -250,6 +258,20 @@ if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)
     check(!!file,'CONFIG')
     if (action==='init') console.log(initialize(file,a,b))
     else if (action==='public') console.log(publicKey(file))
+    else if (action==='recover' && a && b) {
+      // Only the archive key is needed after a host failure. No network
+      // endpoint, signing key or credentials from the prior host required.
+      console.log(JSON.stringify(restore(resolve(a),readFileSync(file),resolve(b))))
+    }
+    else if (action==='due') {
+      // One normal scheduler check for hosts that cannot restart immediately.
+      const reader=startCloudBackup(file)
+      try {
+        const result=await reader.tick()
+        if (!result) process.exitCode=1
+        else console.log(JSON.stringify(result))
+      } finally { await reader.close() }
+    }
     else {
       const cfg=configuration(file)
       if (action==='run') console.log(JSON.stringify(await makeBackup(cfg)))

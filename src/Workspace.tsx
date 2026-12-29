@@ -1,3 +1,4 @@
+import { localOptions } from './localOptions'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { archiveName } from '../shared/filename.js'
 import { createPortal } from 'react-dom'
@@ -102,12 +103,12 @@ export function Workspace({ children, jump, create }: {
   const { data, run, t, l, today, open, close, notify, busy } = useStudio()
   const storage = 'layout:' + data.studioId + ':' + data.me.id
   const [settings, save] = useState<Options>(() => {
-    try { return { ...defaults, ...JSON.parse(localStorage.getItem(storage) || '{}') } } catch { return defaults }
+    try { return { ...defaults, ...JSON.parse(localOptions.getItem(storage) || '{}') } } catch { return defaults }
   })
   const [popup, show] = useState<Popup>()
   const [undos, setUndos] = useState<Undo[]>([])
   useEffect(() => {
-    localStorage.setItem(storage, JSON.stringify(settings))
+    localOptions.setItem(storage, JSON.stringify(settings))
     const root = document.documentElement.dataset
     root.palette = settings.color
     root.rail = settings.scroll

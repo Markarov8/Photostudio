@@ -23,6 +23,14 @@ for (const path of ['server','shared']) {
     copy(join(root,path,file))
   }
 }
+// The optional Site archive reader needs the exact original schema to
+// restore an isolated database, including on an offline installation.
+const migrations = join(root, 'drizzle', 'meta', '_journal.json')
+copy(migrations)
+for (const { tag } of JSON.parse(readFileSync(migrations,'utf8')).entries) {
+  if (!/^\d{4}_[a-z0-9_]+$/.test(tag)) throw Error('Invalid migration path')
+  copy(join(root,'drizzle',tag+'.sql'))
+}
 copy(join(root, 'package.json'))
 copy(join(root, 'installer', 'Readme.txt'), 'Readme.txt')
 const sw = readFileSync(join(root, 'dist/sw.js'), 'utf8')

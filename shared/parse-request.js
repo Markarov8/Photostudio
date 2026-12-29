@@ -1,12 +1,13 @@
 import { venueName } from './venue.js'
 import { readCalendar } from './parse-calendar.js'
 import { readContacts } from './parse-contacts.js'
+import { announcement, eventStart, eventTitle, isEventType, labelledTitle, protectNames } from './event-title.js'
 
 const contactMark = '\uE000'
-const quoteMark = '\uE001'
-const quotePattern = /[«“„"]([^»“”"\n]{2,200})[»“”"]/gu
 const fields = {
-  title: 'мероприятие|событие|название(?: мероприятия)?|тема|event(?: name)?|title',
+  eventType: '(?:тип|вид|формат) мероприятия',
+  title: 'мероприятие|событие|(?:название|наименование)(?: мероприятия)?|event(?: name)?|title',
+  subject: 'тема|subject',
   location: 'где|место(?: проведения)?|локация|адрес|площадка|location|venue|address|where',
   customer: 'заказчик|организатор|ответственн(?:ый|ая)|контактное лицо|client|customer|requester|organizer|organiser|contact person|имя|name',
   contact: 'связь|контакт(?:ы)?|тел(?:ефон)?\\.?|почта|e-?mail|contacts?|phone',
@@ -25,16 +26,19 @@ function tidy(text, limit = 300) {
 
 function readLabels(text) {
   const matches = [...text.matchAll(labels)]
+  const hasName = matches.some(([, label]) => /^(?:название|наименование)/iu.test(label))
   const named = {}
   let rest = text.slice(0, matches[0]?.index)
   for (const [i, match] of matches.entries()) {
-    const field = fieldTypes.find(([, re]) => re.test(match[1]))[0]
+    let field = fieldTypes.find(([, re]) => re.test(match[1]))[0]
     const section = text.slice(match.index + match[0].length, matches[i + 1]?.index)
+    const value = section.split(/[\n;!?\uE000]/u)[0]
+    const typeLabel = /^(?:тип|формат)$/iu.test(match[1]) || (hasName && /^(?:мероприятие|событие)$/iu.test(match[1]))
+    if (typeLabel && isEventType(tidy(value))) field = 'eventType'
     if (['date', 'time', 'format'].includes(field)) {
       rest += '\n' + section
       continue
     }
-    const value = section.split(/[\n;!?\uE000]/u)[0]
     const part = field === 'customer' ? value.split(',')[0] : value
     const candidate = tidy(part, {title: 200, customer: 150}[field])
     if (field === 'contact' && candidate && /^(?:контакт(?:ы)?|contacts?)$/iu.test(match[1])) {
@@ -70,6 +74,7 @@ const venue = new RegExp('(?<!\\p{L})(?:(?:в|на|in|at) +)?' + alternatives(
 
 const venueBoundary = new RegExp(alternatives(
   /[\n;!?\uE000]/u,
+  announcement, eventStart,
   /,(?! *(?:ул(?:ица)?\.?|д(?:ом)?\.?|стр(?:оение)?\.?|пр-т|проспект|пр-д|пер\.|ш\.|наб\.|пл\.|г\.|каб|ауд|корп|room|зал|этаж|\d))/,
   / +(?:заняти[ея]|лекци[ия]|интервью|состоится|пройд[её]т|будет|начн[её]тся|нуж|требу|заказчик|контакт|фото|видео|please|need|we |contact|will |photo|video)/
 ), 'iu')
@@ -78,7 +83,8 @@ function readVenue(text) {
   const match = venue.exec(text)
   if (!match) return { rest: text }
   const after = text.slice(match.index + match[0].length)
-  const tail = after.split(venueBoundary)[0]
+  const boundary = after.search(venueBoundary)
+  const tail = boundary < 0 ? after : after.slice(0, boundary)
   const part = match[0] + tail
   const location = tidy(part.replace(/^(?:в|на|in|at) /iu, ''))
   return location ? { location, rest: text.replace(part, '\n') } : { rest: text }
@@ -99,8 +105,6 @@ const boilerplate = new RegExp(alternatives(
 ), 'iu')
 
 function readTitle(text) {
-  const quote = text.matchAll(quotePattern).next().value
-  if (quote) return quote[1]
   const event = text.match(eventName)
   if (event) return tidy(event[0].split(/ +(?:нуж|требу|прошу|фото|видео|начало|состоится|пройд[её]т|phot|video|will be|need)/iu)[0], 200)
 
@@ -149,39 +153,35 @@ export function readRequest(text, now, timeZone) {
 
   // The title of a concert like «9 мая» is not its scheduled date.
   // «Выставка фотографов» may only need a videographer.
-  const quotes = []
-  const details = masked.replace(quotePattern, phrase => {
-    if (phrase === masked) return phrase
-    quotes.push(phrase)
-    return quoteMark
-  })
+  const { masked: details, restore } = protectNames(masked)
   const documents = details.match(idPhoto)
   const photo = !!documents || wanted(details, photoWords)
   const video = wanted(details, videoWords)
 
   const calendar = readCalendar(details, now, timeZone)
-  let index = 0
-  const { named, rest } = readLabels(calendar.rest.replaceAll(quoteMark, () => quotes[index++]))
+  const { named, rest } = readLabels(calendar.rest)
   const person = readPerson(rest)
   const venue = readVenue(person.rest)
   const department = venue.rest.match(/(?<!\p{L})((?:институт|кафедра|факультет|управление|департамент) [\p{L}.-]+(?: +[\p{L}-]+){0,4}?)(?= +(?:так |для |фото|видео|нуж|треб)| *[,\n;(.\uE000]|$)/iu)?.[1]
   const capitalize = value => value[0].toUpperCase() + value.slice(1)
   const lesson = venue.rest.match(/(?<!\p{L})заняти[ея](?!\p{L})/iu)
-  const title = named.title || documents?.[0] || venue.rest.match(quotePattern)?.[0]?.slice(1, -1) ||
+  const inferred = restore(named.title) || documents?.[0] || eventTitle(venue.rest, restore) ||
+    (named.subject && (eventTitle(named.subject, restore) || restore(named.subject)))
+  const title = labelledTitle(restore(named.eventType), inferred) ||
     (lesson && capitalize(readTitle(venue.rest) || lesson[0]))
-  const location = named.location || venue.location
-  const customer = named.customer || person.customer || (department && capitalize(department))
+  const location = restore(named.location || venue.location)
+  const customer = restore(named.customer || person.customer || (department && capitalize(department)))
   const suggestionText = title && location && customer ? '' : masked.replaceAll(contactMark, ' ')
 
   function finish(hints = {}) {
     return {
-      title: tidy(title || hints.title || readTitle(venue.rest), 200),
+      title: tidy(title || hints.title || readTitle(restore(venue.rest)), 200),
       date: calendar.date,
       time: calendar.time,
       endDate: calendar.endDate || '',
       location: venueName(tidy(location || hints.location)),
       customer: tidy(customer || hints.customer, 150),
-      contact: tidy(contact) || named.contact || '',
+      contact: tidy(contact) || tidy(restore(named.contact)),
       photo, video,
       notes: text
     }

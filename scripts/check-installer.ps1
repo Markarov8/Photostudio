@@ -27,6 +27,8 @@ try {
     try {
         $env:DATA_DIR = Join-Path $target 'data'
         $env:BACKUP_DIR = Join-Path $target 'backups'
+        & '.\runtime\node.exe' --disable-warning=ExperimentalWarning --input-type=module -e "import './server/cloud-backup.js'"
+        if ($LASTEXITCODE) { throw 'Cloud archive recovery module is incomplete' }
         $result = & '.\runtime\node.exe' server/cli.js backup | ConvertFrom-Json
         if ($LASTEXITCODE -or $result.integrity -ne 'ok' -or $result.restore -ne 'ok') { throw 'Restore error' }
     } finally {

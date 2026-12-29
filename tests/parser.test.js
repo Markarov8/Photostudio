@@ -11,7 +11,7 @@ const parse = (text, options) => parseRequest(text, { now, model: '', ...options
 test('a natural request in Russian keeps its source and identifies both crews', async () => {
   const text = '12 марта в 14:30 в ауд. 301 состоится конференция «День науки». Нужны фотограф и видеограф. Заказчик: Анна Иванова, телефон: +7 (999) 123-45-67.'
   assert.deepEqual(await parse(text), {
-    title: 'День науки', date: '2028-03-12', time: '14:30', location: 'ауд. 301',
+    title: 'Конференция «День науки»', date: '2028-03-12', time: '14:30', location: 'ауд. 301',
     customer: 'Анна Иванова', contact: '+7 (999) 123-45-67', photo: true, video: true,
     endDate: '', notes: text
   })
@@ -28,10 +28,58 @@ test('a partially labeled line leaves room for calendar and venue detection', as
 test('a date or profession inside the event name does not override actual requirements', async () => {
   const text = 'На выставку «9 Мая глазами фотографов» 7 мая нужен видеограф'
   const task = await parse(text)
-  assert.equal(task.title, '9 Мая глазами фотографов')
+  assert.equal(task.title, 'Выставка «9 Мая глазами фотографов»')
   assert.equal(task.date, '2028-05-07')
   assert.equal(task.photo, false)
   assert.equal(task.video, true)
+})
+
+test('a type and its context survive pasting a request on the server and offline', async () => {
+  for (const [text, title] of [
+    ['Прошу организовать фотосъёмку III Всероссийской научно-практической конференции «Наука»',
+      'III Всероссийская научно-практическая конференция «Наука»'],
+    ['В актовом зале пройдёт праздничный концерт в честь конференции «Наука». Нужен фотограф.',
+      'Праздничный концерт в честь конференции «Наука»'],
+    ['Заявка на фотосъёмку рабочего совещания по теме "Наука"', 'Рабочее совещание по теме «Наука»'],
+    ['Съёмка расширенного совещания по вопросам подготовки форума', 'Расширенное совещание по вопросам подготовки форума'],
+    ['На открытии форума «Наука» нужен фотограф', 'Открытие форума «Наука»'],
+    ['Концерт «Наука» в честь юбилея института', 'Концерт «Наука» в честь юбилея института'],
+    ['Центр «Контакт» просит организовать видеосъёмку фестиваля «Наука»', 'Фестиваль «Наука»'],
+    ['Просим обеспечить проведение научной конференции «Наука»', 'Научная конференция «Наука»'],
+    ['Завтра состоится студенческий арт-батл «Мир. Труд. Май»', 'Студенческий арт-батл «Мир. Труд. Май»'],
+    ['«Наука» — научно-практическая конференция', 'Научно-практическая конференция «Наука»'],
+    ['Тема: Заявка на съёмку\nВ аудитории 201 конференция «Наука»', 'Конференция «Наука»'],
+    ['Мероприятие «Итоги года»', 'Итоги года'],
+    ['«Форум»', 'Форум']
+  ]) {
+    const task = await parse(text)
+    assert.equal(task.title, title, text)
+    assert.equal(task.notes, text)
+    assert.equal(parseLocal(text, 'Europe/Moscow').title, title, text)
+  }
+})
+
+test('explicit names combine with their types once and media labels stay separate', async () => {
+  for (const [text, title] of [
+    ['Тип мероприятия: конференция\nНазвание: «Наука»', 'Конференция «Наука»'],
+    ['Тип: конференция\nНаименование мероприятия: Наука', 'Конференция «Наука»'],
+    ['Мероприятие: конференция\nНазвание: Наука', 'Конференция «Наука»'],
+    ['Название: Наука\nВид мероприятия: концерт', 'Концерт «Наука»'],
+    ['Название: Вторая всероссийская конференция «Наука»\nТип мероприятия: конференция',
+      'Вторая всероссийская конференция «Наука»'],
+    ['Конференция «Конференция молодых учёных»', 'Конференция молодых учёных'],
+    ['Мероприятие: Форум «Наука»\nТип съёмки: фото', 'Форум «Наука»'],
+    ['Название: Семинар «Проект»\nПросьба снять концерт «Другое»', 'Семинар «Проект»']
+  ]) assert.equal((await parse(text)).title, title, text)
+})
+
+test('quoted titles cannot steal the venue, date, crew or another quoted field', async () => {
+  const text = '7 мая 2028 пройдёт конференция «Библиотека. Тема: 9 мая глазами фотографов» в галерее «Город». Нужен видеограф.'
+  const task = await parse(text)
+  assert.equal(task.title, 'Конференция «Библиотека. Тема: 9 мая глазами фотографов»')
+  assert.equal(task.date, '2028-05-07')
+  assert.match(task.location, /«Город»/u)
+  assert.deepEqual([task.photo, task.video], [false, true])
 })
 
 test('a forwarded subject line and a contact person with messenger handle', async () => {

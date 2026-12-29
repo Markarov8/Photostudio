@@ -27,3 +27,11 @@ releases/
 SiteDirector.xml
 SiteSecret.xml
 SiteProvision.pem
+
+# Cloud reader private material and verified snapshots stay outside the source tree.
+*.fsbk
+*.fsbk.partial
+reader.pem
+archive.key
+site-backup/
+*.write.tmp

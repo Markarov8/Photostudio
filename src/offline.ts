@@ -1,23 +1,51 @@
 import type { State, Task, Media, Preferences, ShootClass, RoleNames } from './model'
+import { locked, writeIfOwned } from './cacheLock'
 import { parseLocal } from './parseLocal'
-import { seal, selectKey, unseal } from './teamCache'
+import { authorize, grant, seal, selectKey, unseal, type Grant } from './teamCache'
 
 const team = import.meta.env.MODE === 'sites'
 const signalName = 'kadr-session-change'
-export function sessionListener(onChange: () => void) {
+const savedName = 'kadr-saved'
+let offlineTeam = false
+let personal = true
+let localAction = false
+let identity: Record<string,string> | undefined
+function setIdentity(s?:State) {
+  identity = s?.me ? { 'X-Kadr-Studio':s.studioId, 'X-Kadr-Actor':String(s.me.id) } : undefined
+}
+
+// No content or credentials travel between tabs. Each one must read its own
+// authenticated snapshot. Clearing a session also drops in-memory access.
+export function sessionListener(onChange: () => void, onSaved: () => void) {
   function changed(event: StorageEvent) {
+    if (event.key === savedName) { onSaved(); return }
     if (event.key !== signalName) return
     selectKey()
     viewedAccount = undefined
+    setIdentity()
     onChange()
   }
-  if (team) window.addEventListener('storage', changed)
-  return () => window.removeEventListener('storage', changed)
+  if (team) {
+    window.addEventListener('storage', changed)
+    window.addEventListener(savedName, onSaved)
+    window.addEventListener('pagehide', leave)
+  }
+  return () => {
+    window.removeEventListener('storage', changed)
+    window.removeEventListener(savedName, onSaved)
+    window.removeEventListener('pagehide', leave)
+  }
+}
+function notifySaved() {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new Event(savedName))
+  try { localStorage.setItem(savedName, crypto.randomUUID()) } catch { /* next foreground poll */ }
 }
 function notifySession() {
   if (!team) return
   selectKey()
   viewedAccount = undefined
+  setIdentity()
   try { localStorage.setItem(signalName, crypto.randomUUID()) } catch { /* polling still revalidates */ }
 }
 
@@ -54,6 +82,8 @@ export type SyncStatus = {
   items: Change[]
   aliases: Record<number, number>
   storage?: boolean
+  personal?: boolean
+  versions?: Record<string, string>
 }
 const fresh = (): Book => ({ items: [], aliases: {}, versions: {} })
 const journalKey = (s: State) => 'changes:' + s.studioId + ':' + (s.me?.id || 'public')
@@ -87,10 +117,12 @@ async function save(values: Record<string, unknown>) {
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction('studio', 'readwrite')
     const table = tx.objectStore('studio')
-    for (const [key, value] of entries) {
-      if (value === undefined) table.delete(key)
-      else table.put(value, key)
-    }
+    writeIfOwned(tx, () => {
+      for (const [key, value] of entries) {
+        if (value === undefined) table.delete(key)
+        else table.put(value, key)
+      }
+    })
     tx.oncomplete = () => resolve()
     tx.onabort = () => reject(new Error('storage'))
   })
@@ -102,7 +134,8 @@ let viewedAccount: string | undefined
 let previous = Promise.resolve()
 function serial<T>(fn: () => Promise<T>): Promise<T> {
   if (navigator.locks) return navigator.locks.request('kadr:sync', fn)
-  const next = previous.then(fn, fn)
+  const run = team ? async () => locked(await database(),'data',fn) : fn
+  const next = previous.then(run, run)
   previous = next.then(
     () => {},
     () => {},
@@ -128,13 +161,12 @@ async function network<T>(path: string, body?: object, headers: Record<string, s
   })
   if (res.status === 204 && headers['X-Studio-Revision']) return undefined as T
   if (res.status >= 500) throw new Error('unavailable')
+  // A captive portal or unavailable hosting edge can return HTML with a
+  // 200/403 status. This is not an authoritative sign-out or a rejected edit.
+  if (team && !res.headers.get('content-type')?.toLowerCase().includes('application/json')) throw new Error('unavailable')
   const result = await res.json()
   if (!res.ok) throw new Rejected(result.error || 'invalid', res.status)
-  if (team && path === 'state') {
-    selectKey(result.me ? result.cacheKey : undefined)
-    delete result.cacheKey
-  }
-  if (team && (path === 'login' || path === 'logout' || path === 'password')) notifySession()
+  if (team && path === 'state' && (!result.hosted || typeof result.studioId !== 'string' || !('me' in result))) throw new Error('unavailable')
   return result
 }
 function requestSync() {
@@ -250,7 +282,7 @@ function project(snapshot: State, book: Book, offline: boolean): State {
   const state = structuredClone(snapshot)
   upgrade(state)
   for (const item of book.items) if (!item.error) apply(state, item)
-  state.sync = { offline, items: book.items, aliases: book.aliases }
+  state.sync = { offline, items: book.items, aliases: book.aliases, ...(team && state.me ? { personal, versions:book.versions } : {}) }
   return state
 }
 function remap(book: Book, item: Change) {
@@ -267,6 +299,29 @@ function headers(state: State, item: Change) {
   if (state.me) h['X-Kadr-Actor'] = String(state.me.id)
   return h
 }
+function applyReply(snapshot:State, book:Book, o:Change, result:Task, delayed:boolean) {
+  if ((o.path === 'tasks' || o.path === 'request') && delayed) book.aliases[o.localId] = result.id
+  if (result.updatedAt && delayed) book.versions[revision(o)] = result.updatedAt
+  if (snapshot.me) {
+    const base = snapshot.taskBase || snapshot.revision
+    if (base) {
+      const next = o.path.startsWith('tasks') ? base + ',' + result.id : base
+      snapshot.taskBase = next.length <= 2048 ? next : undefined
+    }
+  }
+  delete snapshot.revision
+  apply(snapshot, o, result)
+  book.items = book.items.filter((i) => i !== o)
+  for (const next of book.items) remap(book, next)
+}
+function trimBook(book:Book) {
+  if (!book.items.length) {
+    // A form in another tab can still hold a local revision when syncing ends.
+    book.versions = Object.fromEntries(Object.entries(book.versions).slice(-100))
+    book.aliases = Object.fromEntries(Object.entries(book.aliases).slice(-100))
+  }
+}
+
 async function drain(snapshot: State, book: Book, scope: Scope, immediate?: Change) {
   let reply: Task | undefined,
     offline = false,
@@ -306,34 +361,18 @@ async function drain(snapshot: State, book: Book, scope: Scope, immediate?: Chan
       continue
     }
     if (immediate === o) reply = result
-    if ((o.path === 'tasks' || o.path === 'request') && o !== immediate) book.aliases[o.localId] = result.id
-    if (result.updatedAt && o !== immediate) book.versions[revision(o)] = result.updatedAt
-    if (snapshot.me) {
-      const base = snapshot.taskBase || snapshot.revision
-      if (base) {
-        const next = o.path.startsWith('tasks') ? base + ',' + result.id : base
-        snapshot.taskBase = next.length <= 2048 ? next : undefined
-      }
-    }
-    delete snapshot.revision
-    apply(snapshot, o, result)
+    applyReply(snapshot,book,o,result,o !== immediate)
     applied = true
-    book.items = book.items.filter((i) => i !== o)
-    for (const next of book.items) remap(book, next)
     await persist()
   }
-  if (!book.items.length) {
-    // A form in another tab can still hold a local revision when syncing ends.
-    book.versions = Object.fromEntries(Object.entries(book.versions).slice(-100))
-    book.aliases = Object.fromEntries(Object.entries(book.aliases).slice(-100))
-  }
+  trimBook(book)
   await persist()
   return { offline, reply, applied }
 }
 
-type StateResponse = State & { delta?: { from: string; total: number; removed: number[] } }
+type StateResponse = State & { cacheKey?:string; delta?: { from: string; total: number; removed: number[] } }
 
-async function reconcile(scope: Scope, cached?: State) {
+async function reconcile(scope: Scope, cached?: State): Promise<StateResponse | undefined> {
   const headers: Record<string, string> = {}
   if (valid(cached)) {
     if (cached.revision) headers['X-Studio-Revision'] = cached.revision
@@ -429,7 +468,7 @@ async function mutate(scope: Scope, path: string, body: Payload) {
     path,
     body: { ...body },
     key: crypto.randomUUID(),
-    localId: -Date.now(),
+    localId: -parseInt(crypto.randomUUID().replaceAll('-', '').slice(0,12), 16) || -Date.now(),
     at,
     title: body.title || body.name || '',
   }
@@ -455,8 +494,13 @@ async function mutate(scope: Scope, path: string, body: Payload) {
   }
   book.items.push(o)
   await save({ [key]: book })
-  const { reply } = await drain(snapshot, book, scope, o)
-  if (reply) return reply
+  if (team) {
+    localAction = true
+    scheduleFlush()
+  } else {
+    const { reply } = await drain(snapshot, book, scope, o)
+    if (reply) return reply
+  }
   if (o.path.startsWith('classes')) return { ...o.body, id: o.body.id || o.path.split('/')[1] }
   if (o.path === 'request') return { id: o.localId }
   if (o.path.startsWith('tasks')) return project(snapshot, book, true).tasks.find((a) => a.id === reference(o))
@@ -483,18 +527,240 @@ export async function resolveChange(scope: Scope, key: string, keepLocal: boolea
         if (!keepLocal && next.body.updatedAt === 'local-' + key) next.body.updatedAt = revision
       }
     await save({ [journalKey(s)]: book })
+    if (team) { localAction = true; scheduleFlush() }
   })
 }
 
-export async function backgroundSync() {
+// Hosted mode uses a short storage lock and a separate network lock. A
+// 12-second connection timeout must not make subsequent edits wait 12s.
+// The worker and other tabs use the same order: network -> storage, never
+// the reverse. Server receipts remain the fallback when Web Locks are absent.
+let sending = Promise.resolve()
+function wire<T>(fn: () => Promise<T>): Promise<T> {
+  if (navigator.locks) return navigator.locks.request('kadr:delivery', fn)
+  const fallback = async () => locked(await database(),'delivery',fn)
+  const next = sending.then(fallback, fallback)
+  sending = next.then(() => {}, () => {})
+  return next
+}
+
+async function unlock() {
+  if (!grant()) selectKey(await read<Grant>('device'))
+}
+async function localTeam() {
+  await unlock()
+  const snapshot = await read<State>('state')
+  if (!valid(snapshot) || !snapshot.me) return
+  personal = (await read<boolean>('personal')) !== false
+  const key = journalKey(snapshot)
+  const book = await read<Book>(key) || fresh()
+  return { snapshot, key, book }
+}
+export async function savedTeamView() {
+  if (!team || !viewedAccount) return
+  return serial(async () => {
+    const local = await localTeam()
+    if (local?.key === viewedAccount && local)
+      return project(local.snapshot, local.book, offlineTeam || navigator.onLine === false)
+  })
+}
+async function lockDevice(extra:Record<string,unknown> = {}) {
+  selectKey()
+  await save({ state: undefined, device: undefined, ...extra })
+  localAction = false
+}
+
+// A logout erases the local key before contacting the server. If connectivity
+// is lost, the marker prevents the old cookie from reopening this device.
+const signedOut = () => read<string>('pendingLogout')
+async function confirmLogout() {
+  const marker = await signedOut()
+  if (!marker) return
+  await network('logout',{})
   await serial(async () => {
-    if (team) {
-      // The service worker has no tab storage. Revalidate the cookie and
-      // obtain this account's key before touching a private journal.
-      const current = await refresh('state')
-      if (current.sync?.offline) throw new Error('unavailable')
-      return
+    if (await signedOut() === marker) await save({ pendingLogout:undefined })
+  })
+}
+function closeSessionLater() {
+  void wire(confirmLogout).catch(requestSync)
+}
+
+// Only run while holding the delivery lock. A public/expired cookie returned
+// by the app revokes access, while a connection failure keeps a valid copy.
+async function pullTeam(): Promise<State> {
+  await confirmLogout()
+  const local = await serial(localTeam)
+  let response: StateResponse | undefined
+  try {
+    response = await reconcile('state',local?.snapshot)
+  } catch (error) {
+    offlineTeam = true
+    if (error instanceof Rejected && [401,403].includes(error.status)) {
+      await serial(lockDevice)
+      throw new Error('expired')
     }
+    // A worker or a second tab without a key must never erase the first
+    // tab's encrypted copy on a timeout, network gate or rate limit.
+    if (!local) throw new Error('expired')
+    return serial(async () => {
+      const current = await localTeam()
+      if (!current || current.key !== local.key) throw new Error('expired')
+      return project(current.snapshot,current.book,true)
+    })
+  }
+  offlineTeam = false
+  return serial(async () => {
+    if (await signedOut()) throw new Error('expired')
+    const current = response ?? local?.snapshot
+    if (!current) throw new Error('expired')
+    if (!current.me) {
+      await lockDevice()
+      if (local) notifySession()
+      return current
+    }
+    if (!valid(current)) {
+      await lockDevice()
+      throw new Error('expired')
+    }
+    if (response) {
+      const value = response.cacheKey
+      delete response.cacheKey
+      if (!value) {
+        await lockDevice()
+        throw new Error('expired')
+      }
+      const access = await authorize(value,current.sessionExpiresAt)
+      personal = (await read<boolean>('personal')) !== false
+      const { studioId, timeZone, allowRequests } = current
+      const intake = { studioId, timeZone, allowRequests, me:null, hosted:true }
+      try {
+        await save({ state:current, device:personal ? access : undefined, intake })
+      } catch (error) {
+        // Some private browsers cannot clone CryptoKeys. Keep online use
+        // working, and never fall back to storing an extractable string.
+        if (!personal || !(error instanceof DOMException) || error.name !== 'DataCloneError') throw error
+        personal = false
+        await save({ state:current, device:undefined, intake, personal })
+      }
+    }
+    // A user could have pressed Save while this GET was in flight.
+    const book = await read<Book>(journalKey(current)) || fresh()
+    return project(current,book,false)
+  })
+}
+
+// Called only after a confirmed write. Read the latest journal, including
+// edits made while the server was processing this operation. Remap local
+// IDs and revisions in the same transaction that removes the acknowledged item.
+async function acknowledge(owner:string, sent:Change, result?:Task, failure?:string) {
+  return serial(async () => {
+    const local = await localTeam()
+    if (!local || owner !== local.key) return false
+    const {snapshot,book,key} = local
+    const item = book.items.find(o => o.key === sent.key)
+    if (!item) return false
+    if (failure) {
+      const id = reference(item)
+      item.error = failure
+      for (const other of book.items)
+        if (!other.error && reference(other) === id) other.error = 'dependency'
+    } else if (result) {
+      applyReply(snapshot,book,item,result,true)
+      trimBook(book)
+    } else return false
+    await save({ state:snapshot, [key]:book })
+    return true
+  })
+}
+
+let flushTimer: ReturnType<typeof setTimeout> | undefined
+let flushing = false
+let queued = false
+function leave() {
+  if (flushing || queued) requestSync()
+}
+function scheduleFlush() {
+  queued = true
+  if (navigator.onLine === false) { offlineTeam = true; requestSync(); return }
+  if (flushTimer || flushing || typeof window === 'undefined') return
+  flushTimer = setTimeout(() => {
+    flushTimer = undefined
+    flushing = true
+    queued = false
+    void wire(flushTeam).then(more => { if (more) queued = true }).catch(() => {
+      offlineTeam = true
+      requestSync()
+    }).finally(() => {
+      flushing = false
+      notifySaved()
+      if (queued) scheduleFlush()
+    })
+  }, 50)
+}
+async function flushTeam():Promise<boolean> {
+  let changed = false
+  // Bound a batch to let account changes and manual refresh through.
+  for (let count = 0; count < 24; count++) {
+    const local = await serial(localTeam)
+    const item = local?.book.items.find(o => !o.error)
+    if (!local || !item) break
+    remap(local.book,item)
+    let result: Task
+    try {
+      result = await network<Task>(item.path,item.body,headers(local.snapshot,item))
+    } catch (error) {
+      if (!(error instanceof Rejected) || error.status === 429) throw error
+      if (error.status === 401) {
+        await pullTeam()
+        return false
+      }
+      if (!await acknowledge(local.key,item,undefined,error.message)) break
+      changed = true
+      continue
+    }
+    if (!await acknowledge(local.key,item,result)) break
+    changed = true
+  }
+  if (changed && !await signedOut()) {
+    // Recipients and alerts come from a single delta after the whole burst.
+    const latest = await pullTeam()
+    if (latest.sync?.offline) throw new Error('unavailable')
+    return !!latest.sync?.items.some(o=>!o.error)
+  }
+  return false
+}
+
+async function teamView() {
+  if (await signedOut()) {
+    closeSessionLater()
+    if (navigator.onLine === false) throw new Error('expired')
+    return { hosted:true, me:null, studioId:'', timeZone:'Europe/Moscow', allowRequests:false } as unknown as State
+  }
+  if (localAction) {
+    localAction = false
+    const local = await savedTeamView()
+    if (local) return local
+  }
+  const current = await wire(pullTeam)
+  if (current.sync?.items.some(o=>!o.error)) {
+    if (current.sync.offline) requestSync()
+    else scheduleFlush()
+  }
+  return current
+}
+
+export async function backgroundSync() {
+  if (team) {
+    return wire(async () => {
+      // Revalidate the cookie and unlock this member's journal from the
+      // server before sending anything from the worker.
+      const current = await pullTeam()
+      if (current.sync?.offline) throw new Error('unavailable')
+      if (!current.me) return
+      if (await flushTeam()) throw new Error('pending')
+    })
+  }
+  await serial(async () => {
     for (const scope of ['state', 'intake'] as const) {
       const s = await read<State>(scope)
       if (!valid(s)) continue
@@ -503,6 +769,21 @@ export async function backgroundSync() {
       const updated = await refresh(scope)
       if (updated.sync?.offline) throw new Error('unavailable')
     }
+  })
+}
+
+export function rememberDevice(enabled:boolean) { personal = enabled }
+
+export async function deviceAccess(enabled:boolean) {
+  if (!team) return
+  await serial(async () => {
+    const current = await localTeam()
+    if (!current || current.key !== viewedAccount) throw new Error('unauthorized')
+    const access = grant()
+    if (!access) throw new Error('expired')
+    await save({ personal:enabled, device:enabled ? access : undefined })
+    personal = enabled
+    localAction = true
   })
 }
 
@@ -518,20 +799,40 @@ export async function studioApi<T>(path: string, body?: object, key?: string): P
       () => true,
       () => false,
     ))
+  if (team && body && !['login','logout','demo'].includes(path)) {
+    if (!identity) throw new Error('unauthorized')
+    Object.assign(headers,identity)
+  }
   if (!storage) {
+    if (team && body && writable.test(path)) headers['Idempotency-Key'] = crypto.randomUUID()
     const data = await network<T>(path, body, headers)
+    if (team && ['login','logout','password'].includes(path)) notifySession()
+    if (team && path === 'state') {
+      delete (data as StateResponse).cacheKey
+      setIdentity(data as State)
+    }
     if (path === 'state' || path === 'intake')
       (data as State).sync = { storage: false, items: [], aliases: {}, offline: false }
     return data
   }
   if (path === 'state' || path === 'intake') {
-    const state = await serial(() => refresh(path))
+    const state = team
+      ? path === 'state' ? await teamView() : await network<State>('intake')
+      : await serial(() => refresh(path))
+    if (team && path === 'state') setIdentity(state)
     viewedAccount = journalKey(state)
     return state as T
   }
   if (body && writable.test(path))
     return serial(() => mutate(path === 'request' ? 'intake' : 'state', path, body)) as Promise<T>
   if (path === 'parse' && body) {
+    if (team) {
+      const cached = await savedTeamView()
+      if (cached) {
+        localAction = true
+        return parseLocal((body as { text:string }).text,cached.timeZone) as T
+      }
+    }
     try {
       return await network<T>(path, body)
     } catch (error) {
@@ -541,7 +842,27 @@ export async function studioApi<T>(path: string, body?: object, key?: string): P
       return parseLocal((body as { text: string }).text, cached.timeZone) as T
     }
   }
-  if (['login', 'logout', 'demo'].includes(path) || (team && path === 'password')) {
+  if (team && path === 'logout') {
+    await serial(async () => {
+      await lockDevice({pendingLogout:crypto.randomUUID()})
+      notifySession()
+    })
+    // The following refresh sees the marker immediately, even while the
+    // previous delivery is waiting for its HTTP response.
+    closeSessionLater()
+    return { ok:true } as T
+  }
+  if (team && ['login','password'].includes(path)) {
+    return wire(async () => {
+      const result = await network<T>(path,body,headers)
+      await serial(async () => {
+        await lockDevice({pendingLogout:undefined,...(path === 'login' ? { personal } : {})})
+        notifySession()
+      })
+      return result
+    })
+  }
+  if (['login', 'logout', 'demo'].includes(path)) {
     return serial(async () => {
       const result = await network<T>(path, body)
       await save({ state: undefined })

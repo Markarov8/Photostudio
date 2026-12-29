@@ -1,3 +1,4 @@
+import { localOptions } from './localOptions'
 import { useEffect, useMemo, useState, useRef, useCallback, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
@@ -46,7 +47,7 @@ import { noticeLabel } from './ReminderSettings'
 import './studio.css'
 import { System } from './System'
 
-import { sessionListener } from './offline'
+import { rememberDevice, savedTeamView, sessionListener } from './offline'
 import { Workspace, Links } from './Workspace'
 import { HelpStrip } from './Appearance'
 import { activeStage, collisions, studioMinute } from '../shared/schedule.js'
@@ -57,6 +58,7 @@ function Standalone({ request, language }: { request: boolean; language: () => v
   const [login, setLogin] = useState(''),
     [password, setPass] = useState(''),
     [visible, reveal] = useState(false),
+    [personal, trust] = useState(true),
     [text, setText] = useState(''),
     [sent, submit] = useState(0)
   const realId = data.sync?.aliases[sent] || sent
@@ -130,6 +132,7 @@ function Standalone({ request, language }: { request: boolean; language: () => v
               onSubmit={(e) => {
                 e.preventDefault()
                 reveal(false)
+                if (data.hosted) rememberDevice(personal)
                 run(() => api('login', { login, password }))
               }}
             >
@@ -157,6 +160,12 @@ function Standalone({ request, language }: { request: boolean; language: () => v
                   </IconButton>
                 </div>
               </div>
+              {data.hosted && <label className="rememberDevice">
+                <input type="checkbox" checked={personal} onChange={e => trust(e.target.checked)}/>
+                <span>{t('Открывать расписание без интернета', 'Open the schedule offline')}
+                  <small>{t('На общем устройстве снимите галочку.', 'Uncheck this on a shared device.')}</small>
+                </span>
+              </label>}
               <Save>{busy ? t('Входим…', 'Signing in…') : t('Войти', 'Sign in')}</Save>
             </form>
             {data.demo && (
@@ -353,7 +362,9 @@ function Studio({ view }: { view?: View }) {
         )}
         {page === 'team' ? <Team search={search} /> : <Board {...tools} search={search} />}
       </main>
-      <div key={panel === 'edit' ? panel : String(panel) + String(view?.id)} className="portal">
+      <div key={panel === 'edit' ? panel : String(panel) + String(panel === 'details'
+        ? Object.keys(data.sync?.aliases || {}).find(k => data.sync?.aliases[Number(k)] === view?.id) || view?.id
+        : view?.id)} className="portal">
         {panel === 'sync' && <Queue />}
         {(panel === 'create' || panel === 'fromText') && <Editor date={date} time={draftTime} fromText={panel === 'fromText'} />}
         {panel === 'edit' && task && <Editor task={task} date={date} />}
@@ -386,8 +397,8 @@ function App() {
   const [data, setData] = useState<State>()
   const [offline, fail] = useState(false),
     [busy, setBusy] = useState(false)
-  const [theme, themeTo] = useState<Theme>((localStorage.getItem('kadr-theme') as Theme) || 'auto')
-  const [language, setLanguage] = useState<Language>(localStorage.getItem('kadr-lang') === 'en' ? 'en' : 'ru')
+  const [theme, themeTo] = useState<Theme>((localOptions.getItem('kadr-theme') as Theme) || 'auto')
+  const [language, setLanguage] = useState<Language>(localOptions.getItem('kadr-lang') === 'en' ? 'en' : 'ru')
   const [alert, setAlert] = useState<State['notifications'][number]>()
   const latestNotice = useRef<number | undefined>(undefined)
   const [toast, show] = useState<{ msg: string; error: boolean }>()
@@ -408,9 +419,9 @@ function App() {
   const t: Translate = (ru, en) => (l === 'ru' ? ru : en)
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    localStorage.setItem('kadr-theme', theme)
+    localOptions.setItem('kadr-theme', theme)
     document.documentElement.lang = l
-    localStorage.setItem('kadr-lang', l)
+    localOptions.setItem('kadr-lang', l)
     document.title = l === 'ru' ? 'Фотостудия' : 'Photo studio'
   }, [theme, l])
   useEffect(() => {
@@ -431,10 +442,11 @@ function App() {
     }
   }, [data?.me?.id, data?.notifications?.[0]?.id, data?.notifications?.[0]?.read])
   const notify = (msg: string, error = false) => show({ msg, error })
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (source?: unknown) => {
     const s = ++seq.current
     try {
-      const latest = await api<State>(isRequest ? 'intake' : 'state')
+      const latest = (source === 'saved' && !isRequest && await savedTeamView())
+        || await api<State>(isRequest ? 'intake' : 'state')
       if (s !== seq.current) return
       if (account.current !== latest.me?.id) {
         latestNotice.current = undefined
@@ -453,7 +465,7 @@ function App() {
       document.documentElement.dataset.hosted = latest.hosted ? 'true' : ''
       setData(prev => prev?.revision && prev.revision === latest.revision &&
         !prev.sync?.items.length && !latest.sync?.items.length &&
-        prev.sync?.offline === latest.sync?.offline ? prev : latest)
+        prev.sync?.personal === latest.sync?.personal && prev.sync?.offline === latest.sync?.offline ? prev : latest)
     } catch (error) {
       if (s !== seq.current) return
       if (error instanceof Error && error.message === 'expired') setData(undefined)
@@ -507,6 +519,13 @@ function App() {
   }
   useEffect(() => {
     refresh()
+    let repaint = 0
+    const saved = () => {
+      if (isRequest) return
+      clearTimeout(repaint)
+      if (locked.current) repaint = window.setTimeout(saved, 50)
+      else void refresh('saved')
+    }
     const unsubscribe = sessionListener(() => {
       ++seq.current
       account.current = undefined
@@ -514,7 +533,7 @@ function App() {
       setView(undefined)
       setAlert(undefined)
       refresh()
-    })
+    }, saved)
     let pending = 0
     const poll = () => {
       clearTimeout(pending)
@@ -539,6 +558,7 @@ function App() {
       navigator.serviceWorker.register('/sw.js').catch(() => {})
     return () => {
       unsubscribe()
+      clearTimeout(repaint)
       clearInterval(timer)
       clearTimeout(pending)
       navigator.serviceWorker?.removeEventListener('message', receive)
@@ -555,6 +575,16 @@ function App() {
     document.addEventListener('visibilitychange', wake)
     return () => { clearTimeout(timeout); document.removeEventListener('visibilitychange', wake) }
   }, [clock])
+  useEffect(() => {
+    if (!data?.hosted || !data.me || !data.sessionExpiresAt) return
+    const timer = setTimeout(() => {
+      setData(undefined)
+      setAlert(undefined)
+      setView(undefined)
+      void refresh()
+    }, Math.max(0, data.sessionExpiresAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [data?.hosted,data?.me?.id,data?.sessionExpiresAt,refresh])
   const currentMinute = studioMinute(data?.timeZone || 'Europe/Moscow', clock)
   const visible = useMemo(() => (data?.tasks || []).filter(a => !a.deleted), [data?.tasks])
   const visibleIds = useMemo(() => new Set(visible.map(a => a.id)), [visible])
@@ -566,7 +596,11 @@ function App() {
     return (
       <div className="standalone">
         <Brand en={l === 'en'} />
-        {offline && <button onClick={refresh}>{t('Нет связи. Повторить', 'Offline. Retry')}</button>}
+        {offline && <div className="panel stack noConnection">
+          <h2>{t('Нет связи с фотостудией', 'Studio unavailable')}</h2>
+          <p>{t('На этом устройстве нет доступной копии. Для первого входа и обновления расписания подключитесь к интернету и проверьте доступ к сайту.', 'No accessible copy on this device. Connect to the internet and check that the site is reachable to sign in or update the schedule.')}</p>
+          <button className="primary" onClick={refresh}>{t('Повторить', 'Retry')}</button>
+        </div>}
       </div>
     )
   const value = {
