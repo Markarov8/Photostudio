@@ -9,14 +9,24 @@ export function database() {
   for (const { tag } of JSON.parse(readFileSync(new URL('meta/_journal.json', folder))).entries) {
     sqlite.exec(readFileSync(new URL(tag + '.sql', folder),'utf8'))
   }
+  const counts = { shootRows: 0, shootQueries: 0, statements: 0 }
   const DB = {
     prepare(sql) {
       const stmt = sqlite.prepare(sql)
+      counts.statements++
       return { bind(...args) {
         return {
           first: async () => stmt.get(...args),
           run: async () => stmt.run(...args),
-          exec: () => stmt.columns().length ? { results: stmt.all(...args) } : { meta: stmt.run(...args) },
+          exec: () => {
+            if (!stmt.columns().length) return { meta: stmt.run(...args) }
+            const results = stmt.all(...args)
+            if (sql.includes('FROM shoots')) {
+              counts.shootQueries++
+              counts.shootRows += results.length
+            }
+            return { results }
+          },
         }
       } }
     },
@@ -29,5 +39,5 @@ export function database() {
       } catch (e) { sqlite.exec('ROLLBACK'); throw e }
     },
   }
-  return { DB, close: () => sqlite.close() }
+  return { DB, counts, close: () => sqlite.close() }
 }

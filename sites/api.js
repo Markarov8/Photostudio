@@ -30,11 +30,14 @@ async function payload(req) {
 }
 // A bounded list of changed IDs lives in the same versioned workspace row.
 // Returning to a very old snapshot simply performs a full read.
-function remember(s, tasks, revision, changed) {
+function remember(s, tasks, revision, changed, prior) {
   const active = new Set(tasks.filter(t => !t.deleted).map(t => t.id))
   const refs = new Set([...s.pins, ...s.notifications.map(n => n.taskId)])
-  s.visibleRefs = [...refs].filter(id => active.has(id))
-  s.taskCount = active.size
+  const visible = new Set(prior ? s.visibleRefs : [])
+  if (prior) for (const id of prior) visible.delete(id)
+  for (const id of active) visible.add(id)
+  s.visibleRefs = [...refs].filter(id => visible.has(id))
+  s.taskCount = (prior ? s.taskCount - prior.size : 0) + active.size
   s.recent = changed.length > 75 ? [] :
     [[revision, changed.map(t => t.id)], ...(s.recent || [])].slice(0, 16)
 }
@@ -110,21 +113,33 @@ async function execute(req, db) {
         return json(JSON.parse(prior.response))
       }
     }
-    // Read a consistent view or retry. Tombstones are needed only to undo a deletion.
-    const target = Number(path.match(/^tasks\/(\d+)$/)?.[1]) || 0
+    // Common writes only need one indexed card. Read the entire schedule
+    // on first use, for global changes and whenever a reminder is due.
+    const narrow = !get && !!s.recent && (!nextCheck || Date.now() < nextCheck) &&
+      /^(?:tasks(?:\/\d+(?:\/claim)?)?|request|pins|read|reminders|intake\/settings|roles|classes(?:\/[a-f0-9-]+)?)$/i.test(path)
+    const target = Number(path.match(/^tasks\/(\d+)(?:\/claim)?$/)?.[1] ||
+      (['pins','reminders'].includes(path) && Number.isSafeInteger(body?.taskId) ? body.taskId : 0))
+    if (!Number.isSafeInteger(target)) fail(400, 'invalid')
+    const query = narrow
+      ? 'SELECT body FROM shoots WHERE owner=? AND id=?'
+      : 'SELECT body FROM shoots WHERE owner=? AND (deleted=0 OR id=?) ORDER BY id DESC'
     const [rows, stamp] = await db.batch([
-      db.prepare('SELECT body FROM shoots WHERE owner=? AND (deleted=0 OR id=?) ORDER BY id DESC').bind(owner, target),
+      db.prepare(query).bind(owner, target),
       db.prepare('SELECT revision FROM workspaces WHERE owner=?').bind(owner),
     ])
     if (stamp.results[0].revision !== revision) continue
     const tasks = rows.results.map(row => JSON.parse(row.body))
+    const prior = narrow ? new Set(tasks.filter(t => !t.deleted).map(t => t.id)) : null
     const changed = []
     const result = get ? null : change(path === 'intake/settings' ? 'intake' : path, body, s, tasks, changed)
     if (get && (!nextCheck || Date.now() < nextCheck)) return json(view(s, tasks, revision, false))
-    const next = reminders(s, tasks)
+    const candidate = reminders(s, tasks)
+    // A rescheduled/deleted card can leave an early wake-up. Never postpone
+    // an earlier reminder on a card we did not load for this mutation.
+    const next = narrow && nextCheck ? Math.min(candidate || nextCheck, nextCheck) : candidate
     // Each batch is one transaction. If a simultaneous edit won the update,
     // the revision guard makes ALL of our other writes no-ops.
-    remember(s, tasks, revision, changed)
+    remember(s, tasks, revision, changed, prior)
     const token = crypto.randomUUID()
     const writes = [
       db.prepare('UPDATE workspaces SET revision=?,data=?,nextCheck=? WHERE owner=? AND revision=?')

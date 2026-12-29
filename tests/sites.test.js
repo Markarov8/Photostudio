@@ -6,8 +6,7 @@ import { database } from './sites-fixture.js'
 
 const task = { title:'Кафедра', date:'2040-01-03', time:'10:00', photo:true, video:false, contact:'', customer:'', location:'', notes:'' }
 const example = 'На полигоне занятия 17.12 с 09:17 фото институт прокуратуры так мед ( ППС и аспиранты)'
-function session(t) {
-  const env = database()
+function session(t, env = database()) {
   t.after(env.close)
   return async (url, body, expected=200, headers={}) => {
     const res = await api(new Request('https://studio.example/api/' + url, {
@@ -153,4 +152,32 @@ test('Sites synchronizes changed IDs, preserves pins and excludes other owners a
   const expired = await call('state', undefined, 200, base)
   assert.equal(expired.delta, undefined)
   assert.equal(expired.tasks.length, 2)
+})
+
+test('Sites reads only the edited card and keeps earlier reminders while mutating another task', async t => {
+  const env = database(), call = session(t, env)
+  const future = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0,10)
+  const first = await call('tasks', { ...task, date:future(5) })
+  await call('pins', {taskId:first.id,pinned:true})
+  const next = async () => (await env.DB.prepare('SELECT nextCheck FROM workspaces WHERE owner=?').bind('owner-a').first()).nextCheck
+  const earliest = await next()
+  assert.ok(earliest > Date.now())
+  const existing = []
+  for (let i=0;i<20;i++) existing.push(await call('tasks', { ...task, date:future(9+i) }))
+  const initial = await call('state')
+  const target = existing.at(-1)
+  const before = env.counts.shootRows
+  const edited = await call('tasks/'+target.id, { updatedAt:target.updatedAt, title:'Смена темы' })
+  assert.equal(earliest, await next())
+  assert.equal(env.counts.shootRows-before, 1)
+  const delta = await call('state', undefined, 200, { 'X-Studio-Tasks':initial.revision })
+  assert.deepEqual(delta.tasks, [edited])
+  assert.equal(delta.delta.total, 21)
+  assert.deepEqual(delta.pins,[first.id])
+  assert.equal(env.counts.shootRows-before, 2)
+  await call('state', undefined, 204, { 'X-Studio-Revision':delta.revision })
+  assert.equal(env.counts.shootRows-before, 2)
+  await call('reminders',{taskId:target.id, minutes:[120]})
+  await call('tasks/'+target.id, { updatedAt:edited.updatedAt, date:future(2) })
+  assert.ok((await next()) < earliest)
 })
