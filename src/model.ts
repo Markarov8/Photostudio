@@ -66,6 +66,7 @@ export type State = {
   taskReminders: Record<number, number[]>
   studioId: string
   revision?: string
+  taskBase?: string
   sessionExpiresAt: number
   sync?: SyncStatus
   hosted?: boolean

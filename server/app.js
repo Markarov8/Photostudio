@@ -7,6 +7,7 @@ import { makeAudit, atomic, createBackupManager, dataPath, dbFile, initializeDat
 import { digest, fail, hashPassword, rateLimiter } from './security.js'
 import { createAccounts } from './users.js'
 import { createTasks } from './tasks.js'
+import { taskSnapshots } from './state-tasks.js'
 import { createCatalog } from './catalog.js'
 import { createNotifications } from './notifications.js'
 import { createEvents } from './events.js'
@@ -121,16 +122,17 @@ export async function createApp({
   app.get('/api/intake', (_req, res) => {
     res.json({ me: null, studioId: sync.studioId, timeZone: timeZone(), allowRequests: config().allowRequests })
   })
+  const currentTasks = taskSnapshots(db, tasks.allTasks, events.revision)
   app.use(accounts.identify)
   app.get('/api/state', (req, res) => {
     const base = { me: req.user || null, studioId: sync.studioId, timeZone: timeZone(), demo, allowRequests: config().allowRequests }
     if (!req.user) return res.json(base)
     // Authenticate before checking freshness. Never accept another session's
     // cache validator, even for the same staff member.
-    const revision = digest(events.revision() + ':' + req.sessionId)
-    if (req.get('X-Studio-Revision') === revision) return res.status(204).end()
+    const snapshot = currentTasks(req)
+    if (!snapshot) return res.status(204).end()
     res.json({
-      ...base, revision, sessionExpiresAt: req.sessionExpiresAt, users: accounts.allUsers(), tasks: tasks.allTasks(),
+      ...base, ...snapshot, sessionExpiresAt: req.sessionExpiresAt, users: accounts.allUsers(),
       ...catalog.state(), ...notifications.state(req.user, req.sessionId)
     })
   })

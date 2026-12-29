@@ -281,6 +281,13 @@ async function drain(snapshot: State, book: Book, scope: Scope, immediate?: Chan
     if (immediate === o) reply = result
     if ((o.path === 'tasks' || o.path === 'request') && o !== immediate) book.aliases[o.localId] = result.id
     if (result.updatedAt && o !== immediate) book.versions[revision(o)] = result.updatedAt
+    if (!snapshot.hosted && snapshot.me) {
+      const base = snapshot.taskBase || snapshot.revision
+      if (base) {
+        const next = o.path.startsWith('tasks') ? base + ',' + result.id : base
+        snapshot.taskBase = next.length <= 2048 ? next : undefined
+      }
+    }
     delete snapshot.revision
     apply(snapshot, o, result)
     applied = true
@@ -297,13 +304,37 @@ async function drain(snapshot: State, book: Book, scope: Scope, immediate?: Chan
   return { offline, reply, applied }
 }
 
+type StateResponse = State & { delta?: { from: string; total: number; removed: number[] } }
+
+async function reconcile(scope: Scope, cached?: State) {
+  const headers: Record<string, string> = {}
+  if (valid(cached)) {
+    if (cached.revision) headers['X-Studio-Revision'] = cached.revision
+    const base = cached.taskBase || cached.revision
+    if (base && scope === 'state' && cached.me && !cached.hosted && cached.tasks) headers['X-Studio-Tasks'] = base
+  }
+  const value = await network<StateResponse | undefined>(scope, undefined, headers)
+  if (!value?.delta) return value
+  const { delta, ...latest } = value
+  if (cached && journalKey(latest) === journalKey(cached) && delta.from === headers['X-Studio-Tasks']?.split(',')[0]) {
+    const tasks = new Map(cached.tasks.map(t => [t.id, t]))
+    for (const id of delta.removed) tasks.delete(id)
+    for (const task of latest.tasks) tasks.set(task.id, task)
+    if (tasks.size === delta.total) {
+      latest.tasks = [...tasks.values()].sort((a, b) => b.id - a.id)
+      return latest
+    }
+  }
+  // Recover from a partial browser snapshot with a fresh authenticated read.
+  return network<State>(scope)
+}
+
 async function refresh(scope: Scope): Promise<State> {
   const cached = await read<State>(scope)
   let current: State
   let unchanged = false
   try {
-    const revision = valid(cached) && cached.revision
-    const latest = await network<State | undefined>(scope, undefined, revision ? { 'X-Studio-Revision': revision } : {})
+    const latest = await reconcile(scope, cached)
     unchanged = !latest
     current = latest ?? cached!
   } catch (error) {
@@ -336,7 +367,7 @@ async function refresh(scope: Scope): Promise<State> {
     if (flushed.applied && !offline) {
       // Get server-computed recipients, read states and assignments once.
       try {
-        const after = await network<State>(scope)
+        const after = await reconcile(scope, current) ?? current
         if (journalKey(current) !== journalKey(after)) {
           await save({ [scope]: undefined })
           return after
