@@ -19,3 +19,6 @@ runtime/
 .studio-ui/
 artifacts/
 *.exe
+.work/
+releases/
+*.exe.sha256
