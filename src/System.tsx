@@ -113,8 +113,8 @@ export function System() {
                   />
                 </label>
               </div>
-              <label className="check">
-                <input
+              <label className="check switchLine">
+                <input role="switch" className="switchControl"
                   type="checkbox"
                   checked={config.allowRequests}
                   onChange={(e) => set({ ...config, allowRequests: e.target.checked })}
@@ -163,7 +163,7 @@ export function System() {
             </div>
             <p>
               {t('Последняя копия', 'Last backup')} ·{' '}
-              {config.lastBackup ? new Date(config.lastBackup).toLocaleString(l) : '—'}
+              {config.lastBackup ? new Date(config.lastBackup).toLocaleString(l === 'ru' ? 'ru-RU' : 'en-GB', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : '—'}
             </p>
             <details>
               <summary>{t('Файлы на сервере', 'Files on server')}</summary>
@@ -175,7 +175,7 @@ export function System() {
             {config.audit.map((a, i) => (
               <div className="log" key={i}>
                 <small>
-                  {new Date(a.at).toLocaleString(l)} · {data.users.find((u) => u.id === a.actor)?.name || '—'}
+                  {new Date(a.at).toLocaleString(l === 'ru' ? 'ru-RU' : 'en-GB', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' })} · {data.users.find((u) => u.id === a.actor)?.name || '—'}
                 </small>
                 <p>
                   {actions[a.action] || a.action} {a.detail}

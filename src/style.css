@@ -109,7 +109,7 @@ body {
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
 }
-body:has(dialog[open], .preview, .shown) {
+body:has(dialog[open], .shown) {
   overflow: hidden;
 }
 body,
@@ -261,7 +261,6 @@ nav,
 aside,
 label:not(.check),
 .empty,
-.preview,
 .standalone {
   display: flex;
   flex-direction: column;
@@ -441,7 +440,7 @@ nav,
   gap: 5px;
 }
 nav button,
-.lower button,
+.lower :is(button,a),
 .person {
   justify-content: flex-start;
   gap: 13px;
@@ -455,13 +454,13 @@ nav button,
   text-align: left;
 }
 nav button svg,
-.lower button svg {
+.lower :is(button,a) svg {
   width: 19px;
   height: 19px;
   stroke-width: 1.8;
 }
 nav button:hover,
-.lower button:hover,
+.lower :is(button,a):hover,
 .person:hover,
 .pop button:hover,
 .alertRow:hover {
@@ -479,11 +478,11 @@ nav button[aria-current] svg {
   margin-top: auto;
   padding: 21px 0 15px;
 }
-.lower button {
+.lower :is(button,a) {
   font-size: 14px;
   min-height: 39px;
 }
-.lower button svg:last-child:nth-child(2) {
+.lower :is(button,a) svg:last-child:nth-child(2) {
   width: 15px;
   opacity: 0.65;
   margin-left: auto;
@@ -524,10 +523,6 @@ nav button[aria-current] svg {
   color: var(--purple);
   font-weight: 680;
   box-shadow: 0 0 0 2px var(--surface);
-}
-.portrait {
-  background-image: url(/people.webp);
-  background-size: 300% 200%;
 }
 .avatars {
   gap: 0;
@@ -785,7 +780,7 @@ kbd {
 .busy {
   --dot: #4489f7;
 }
-.processing {
+.shooting {
   --dot: #9666e7;
 }
 .done {
@@ -845,12 +840,6 @@ kbd {
   box-shadow:
     inset 0 0 0 0.45px var(--yellow),
     0 1px 4px #bf8e2c0a;
-}
-.cover {
-  background: url(/covers.webp) no-repeat;
-  background-size: 201% 302%;
-  aspect-ratio: 3.38/1;
-  border-radius: 14px 14px 0 0;
 }
 .cardBody {
   padding: 17px 19px 15px;
@@ -1169,26 +1158,6 @@ dialog::backdrop,
   padding: 22px 24px 24px;
   overflow-wrap: anywhere;
 }
-.dialogBody .cover,
-.covers .cover {
-  border-radius: 10px;
-}
-.covers {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-.covers button {
-  border: 2px solid transparent;
-  border-radius: 12px;
-  min-height: 42px;
-}
-.covers button.chosen {
-  border-color: var(--red);
-}
-.covers .cover {
-  width: 100%;
-}
 .toggle {
   background: var(--soft);
   border-radius: 10px;
@@ -1385,35 +1354,6 @@ dialog .calGrid button span {
   border-bottom: 1px solid var(--line);
   padding-bottom: 10px;
 }
-.preview {
-  position: fixed;
-  inset: 0;
-  z-index: 10;
-  background: var(--soft);
-  align-items: center;
-  gap: 14px;
-  overflow: auto;
-}
-.preview > .row {
-  width: 100%;
-  padding: 13px;
-  background: var(--surface);
-  justify-content: center;
-  gap: 25px;
-  box-shadow: var(--shadow);
-}
-.preview label {
-  flex: 1;
-  max-width: 310px;
-  min-width: 140px;
-}
-iframe {
-  border: 0;
-  display: block;
-  box-shadow: 0 5px 25px #0002;
-  background: var(--surface);
-  border-radius: 7px;
-}
 /* Adapt layout while keeping labels and the full tools on touch screens */
 @container (max-width:295px) {
   .cardBody {
@@ -1461,7 +1401,7 @@ iframe {
     padding-block: 15px 10px;
     gap: 2px;
   }
-  .lower button {
+  .lower :is(button,a) {
     min-height: 35px;
   }
   .person {
@@ -1708,7 +1648,7 @@ iframe {
     gap: 2px;
     height: 5px;
   }
-  .large .calGrid small:is(.free, .busy, .processing, .done) {
+  .large .calGrid small:is(.free, .busy, .shooting, .done) {
     display: inline-block;
     height: 5px;
     width: 5px;
@@ -1766,20 +1706,12 @@ iframe {
     padding: 0 9px;
     gap: 5px;
   }
-  .formGrid input[type='date'],
+  .formGrid .dmyDate,
   .formGrid input[type='time'] {
     padding-inline: 6px;
   }
   .toggle button {
     gap: 5px;
-  }
-  .preview > .row {
-    gap: 10px;
-    justify-content: space-around;
-  }
-  .preview label {
-    order: 3;
-    min-width: 42%;
   }
   input,
   textarea,

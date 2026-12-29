@@ -1,3 +1,4 @@
+import { MonthButton } from './When'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   X,
@@ -24,6 +25,7 @@ import {
   api,
   type User,
   type Task,
+  dayFirst,
   type Stage,
 } from './model'
 
@@ -68,45 +70,17 @@ export function IconButton({
   )
 }
 export function Avatar({ user, size = 30 }: { user: User; size?: number }) {
-  const { data } = useStudio()
-  const i = user.id - 1,
-    image = data.demo && i < 5
-  return (
-    <span
-      className={'avatar' + (image ? ' portrait' : '')}
-      title={user.name}
-      style={{
-        width: size,
-        height: size,
-        fontSize: size * 0.36,
-        backgroundPosition: (i % 3) * 50 + '% ' + (i < 3 ? 0 : 100) + '%',
-      }}
-    >
-      {!image &&
-        user.name
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((s) => s[0])
-          .join('')
-          .toUpperCase()}
-    </span>
-  )
-}
-export const covers = ['campus', 'stage', 'lecture', 'sport', 'studio', 'conference']
-export function Cover({ cover }: { cover: string }) {
-  const i = covers.indexOf(cover)
-  return i < 0 ? null : (
-    <div
-      className="cover"
-      style={{ backgroundPosition: (i % 2 ? '100%' : '0%') + ' ' + Math.floor(i / 2) * 50 + '%' }}
-    />
-  )
+  return <span className="avatar" title={user.name} style={{
+    width: size, height: size, fontSize: Math.max(12, size * 0.36),
+    color: 'light-dark(hsl(' + (user.id * 83 % 360) + ' 47% 33%),hsl(' + (user.id * 83 % 360) + ' 64% 79%))',
+  }}>{user.name.trim().split(/\s+/).slice(0,2).map(s => s[0]).join('').toUpperCase()}</span>
 }
 export function Badges({ a }: { a: Task }) {
   const { t, data } = useStudio()
   const item = data.classes.find((c) => c.id === a.classId)
   return (
     <div className="tags">
+      {a.status === 'done' && <span className="tag doneLabel"><Check/>{names(t).done}</span>}
       {a.status === 'cancelled' && <span className="tag cancelledLabel">{names(t).cancelled}</span>}
       {media.map(
         (m) =>
@@ -299,7 +273,7 @@ export function CalendarGrid({
   return (
     <div className={'calendar' + (large ? ' large' : '')}>
       <header className="row">
-        <strong className="grow">{label}</strong>
+        <MonthButton month={month} pick={setMonth}>{label}</MonthButton>
         <IconButton title={t('Предыдущий месяц', 'Previous month')} onClick={() => change(-1)}>
           <ChevronLeft />
         </IconButton>
@@ -324,8 +298,9 @@ export function CalendarGrid({
           return (
             <button
               key={date}
+              data-calendar-day={date}
               type="button"
-              aria-label={date}
+              aria-label={dayFirst(date)}
               aria-pressed={date === value}
               className={classes}
               onClick={() => select(date === value ? '' : date)}

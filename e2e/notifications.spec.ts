@@ -4,9 +4,10 @@ test('Chromium shows the localized Web Push notification and replaces its previo
   context,
   page,
   browserName,
+  baseURL,
 }) => {
   test.skip(browserName !== 'chromium', 'Push injection uses the Chromium DevTools protocol')
-  await context.grantPermissions(['notifications'])
+  await context.grantPermissions(['notifications'], {origin:baseURL})
   const cdp = await context.newCDPSession(page)
   let registrationId = ''
   cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {
@@ -40,6 +41,7 @@ test('Chromium shows the localized Web Push notification and replaces its previo
       }))
     })
 
+  await expect.poll(() => page.evaluate(() => Notification.permission)).toBe('granted')
   await deliver('new', 'ru', true)
   await expect.poll(visible).toEqual([
     {

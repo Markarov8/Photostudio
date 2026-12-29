@@ -3,12 +3,11 @@ import {
   Camera,
   Video,
   Check,
-  CalendarRange,
   TriangleAlert,
   Pencil,
   Sparkles,
   ChevronRight,
-  Clock3,
+  Trash2,
 } from 'lucide-react'
 import {
   api,
@@ -17,16 +16,17 @@ import {
   media,
   names,
   warning,
-  when,
   useStudio,
-  titleOf,
   type Fields,
   type Media,
   type Task,
   type Translate,
 } from './model'
-import { Dialog, Badges, Avatar, Cover, covers, StageLabel, PinButton, Save } from './ui'
+import { Dialog, Badges, Avatar, StageLabel, PinButton, Save } from './ui'
 
+import { Input, Inline, normalizeContacts } from './Inline'
+import { WhenFields, invalidRange as invalid } from './When'
+import { useWorkspace } from './Workspace'
 import { ClassPicker, Materials } from './Materials'
 import { TaskReminders } from './ReminderSettings'
 
@@ -41,13 +41,11 @@ const empty: Fields = {
   photo: true,
   video: false,
   endDate: '',
-  endTime: '',
   classId: '',
   clarified: false,
-  cover: '',
 }
 const detailKeys = ['title', 'date', 'time', 'location', 'customer', 'contact'] as const
-const limits = { title: 200, location: 300, customer: 150, contact: 300, date: 10, time: 5 }
+
 export const example = (t: Translate) =>
   t(
     '12 марта в 14:30 в ауд. 301 состоится конференция «День науки». Нужны фотограф и видеограф. Заказчик Анна Иванова, +7 (999) 123-45-67.',
@@ -69,27 +67,19 @@ function Missing({ fields }: { fields: string[] }) {
     </div>
   )
 }
-export function Editor({ task, date }: { task?: Task; date: string }) {
+export function Editor({ task, date, time = '', fromText = false }: { task?: Task; date: string; time?: string; fromText?: boolean }) {
   const { t, open, close, run, busy } = useStudio()
   const labels = names(t)
   const [values, set] = useState<Fields>(() =>
     task
       ? (Object.fromEntries(Object.keys(empty).map((k) => [k, task[k as keyof Fields]])) as Fields)
-      : { ...empty, date },
+      : { ...empty, date, time },
   )
-  const [mode, setMode] = useState('form'),
-    [text, setText] = useState('')
-  const [range, expand] = useState(!!(task?.endDate || task?.endTime))
-  const invalidRange =
-    !!(values.date && values.endDate && values.endDate < values.date) ||
-    !!(
-      (!values.endDate || values.date === values.endDate) &&
-      values.time &&
-      values.endTime &&
-      values.endTime < values.time
-    )
+  const [mode, setMode] = useState(fromText ? 'text' : 'form'),
+    [text, setText] = useState(task?.notes || '')
+  const [parsed, markParsed] = useState(false)
+  const invalidRange = invalid(values)
   const [original] = useState(task)
-  const [showCovers, toggle] = useState(!!values.cover)
   const missing: string[] = detailKeys.filter((key) => !values[key].trim())
   if (!values.photo && !values.video) missing.push('media')
   const patch = (part: Partial<Fields>) => set({ ...values, ...part })
@@ -99,8 +89,17 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
     if (mode === 'text') {
       run(async () => {
         const fields = await api<Fields>('parse', { text })
-        set({ ...empty, ...fields })
-        expand(!!(fields.endDate || fields.endTime))
+        // Only stage proposed corrections. Keep manual details and assigned
+        // roles unless the user explicitly changes them before saving.
+        const next = { ...values, ...fields, date: fields.date || values.date, time: fields.time || values.time }
+        if (task) {
+          for (const k of detailKeys) if (!fields[k]) next[k] = values[k]
+          next.endDate = fields.endDate || (next.date === values.date ? values.endDate : '')
+          next.photo = values.photo || fields.photo
+          next.video = values.video || fields.video
+        }
+        set(next)
+        markParsed(true)
         setMode('form')
       })
       return
@@ -108,7 +107,7 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
     if (invalidRange) return
     run(
       async () => {
-        const payload = { ...values, clarified: !!missing.length && values.clarified }
+        const payload = { ...values, contact: normalizeContacts(values.contact), endDate: values.date === values.endDate ? '' : values.endDate, clarified: !!missing.length && values.clarified }
         const patch = Object.fromEntries(
           Object.entries(payload).filter(([k, v]) => original?.[k as keyof Task] !== v),
         )
@@ -121,27 +120,25 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
       task ? t('Изменения сохранены', 'Changes saved') : t('Съёмка создана', 'Shoot created'),
     )
   }
-  const coverLabels = t(
-    'Университет|Сцена|Лекция|Спорт|Студия|Конференция',
-    'Campus|Stage|Lecture|Sports|Studio|Conference',
-  ).split('|')
   return (
     <Dialog title={task ? labels.edit : labels.create} back={task ? back : undefined}>
-      <form className="stack" onSubmit={submit}>
-        {!task && (
-          <div className="toggle">
+      <form className="stack shootForm" onSubmit={submit}>
+        <div className="toggle">
             <button type="button" className={mode === 'form' ? 'on' : ''} onClick={() => setMode('form')}>
               {t('Вручную', 'Manually')}
             </button>
-            <button type="button" className={mode === 'text' ? 'on' : ''} onClick={() => setMode('text')}>
+            <button type="button" className={mode === 'text' ? 'on' : ''} onClick={() => {
+              if (values.notes && mode !== 'text') setText(values.notes)
+              setMode('text')
+            }}>
               <Sparkles />
-              {t('Из текста', 'From text')}
+              {task ? t('Разобрать описание', 'Read description') : t('Из текста', 'From text')}
             </button>
           </div>
-        )}
         {mode === 'text' ? (
           <>
-            <p>{hint(t)}</p>
+            <p>{task ? t('Проверьте предложенные поля. Карточка изменится после сохранения.', 'Review the proposed fields before saving your changes.') : hint(t)}</p>
+            {!task && !text && <button className="textBtn" type="button" onClick={() => setText(example(t))}>{t('Вставить пример','Use example')}</button>}
             <textarea
               required
               rows={7}
@@ -159,75 +156,14 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
         ) : (
           <>
             <div className="formGrid">
-              {detailKeys.map((k) => (
-                <div className="fieldWrap" key={k}>
-                  <label key={k} className={['location', 'title'].includes(k) ? 'span2' : ''}>
-                    {labels[k]}
-                    <input
-                      aria-label={labels[k]}
-                      maxLength={limits[k]}
-                      type={k === 'date' || k === 'time' ? k : 'text'}
-                      value={values[k]}
-                      onChange={(e) => patch({ [k]: e.target.value })}
-                      placeholder={
-                        k === 'title'
-                          ? t('Что предстоит снять?', 'What are we shooting?')
-                          : k === 'contact'
-                            ? t('Телефоны, почта', 'Phones, email')
-                            : ''
-                      }
-                    />
-                  </label>
-                  {k === 'time' && (
-                    <>
-                      {!range ? (
-                        <button type="button" className="textBtn span2" onClick={() => expand(true)}>
-                          <CalendarRange />
-                          {t('Указать окончание', 'Add end date and time')}
-                        </button>
-                      ) : (
-                        <>
-                          <label>
-                            {labels.endDate}
-                            <input
-                              type="date"
-                              min={values.date}
-                              value={values.endDate}
-                              onChange={(e) => patch({ endDate: e.target.value })}
-                            />
-                          </label>
-                          <label>
-                            {labels.endTime}
-                            <input
-                              type="time"
-                              value={values.endTime}
-                              onChange={(e) => patch({ endTime: e.target.value })}
-                            />
-                          </label>
-                          <button
-                            className="textBtn span2"
-                            type="button"
-                            onClick={() => {
-                              expand(false)
-                              patch({ endTime: '', endDate: '' })
-                            }}
-                          >
-                            {t('Убрать окончание', 'Remove end')}
-                          </button>
-                          {invalidRange && (
-                            <div className="notice span2">
-                              {t(
-                                'Окончание не может быть раньше начала.',
-                                'The end cannot be earlier than the start.',
-                              )}
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </>
-                  )}
-                </div>
-              ))}
+              {parsed && task && <small className="span2 inferred">{t('Проверьте поля и нажмите «Сохранить».', 'Review the fields before saving.')}</small>}
+              <Input field="title" value={values.title} set={title => patch({title})}/>
+              <WhenFields value={values} patch={patch}/>
+              {parsed && text && values.date && !/\b(?:19|20)\d{2}\b/.test(text) && (
+                <small className="span2 inferred">{t('Год определён автоматически. Проверьте дату.', 'Year inferred. Check the date.')}</small>
+              )}
+              {(['location','customer','contact'] as const).map(k =>
+                <Input key={k} field={k} value={values[k]} set={value => patch({ [k]: value })}/>)}
               <div className="span2 row wrap">
                 {media.map((m) => (
                   <button
@@ -244,41 +180,8 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
                 ))}
               </div>
               <ClassPicker value={values.classId} choose={(classId) => set((v) => ({ ...v, classId }))} />
-              <label className="span2">
-                {labels.notes}
-                <textarea
-                  rows={2}
-                  maxLength={5000}
-                  value={values.notes}
-                  onChange={(e) => patch({ notes: e.target.value })}
-                />
-              </label>
+              <Input field="notes" value={values.notes} set={notes => patch({notes})}/>
             </div>
-            <button type="button" className="textBtn" onClick={() => toggle(!showCovers)}>
-              {showCovers ? t('Скрыть обложки', 'Hide covers') : t('+ Обложка', '+ Cover')}
-            </button>
-            {showCovers && (
-              <div className="covers">
-                <button
-                  type="button"
-                  className={!values.cover ? 'chosen' : ''}
-                  onClick={() => patch({ cover: '' })}
-                >
-                  {t('Без обложки', 'No cover')}
-                </button>
-                {covers.map((c, i) => (
-                  <button
-                    type="button"
-                    aria-label={coverLabels[i]}
-                    key={c}
-                    className={values.cover === c ? 'chosen' : ''}
-                    onClick={() => patch({ cover: c })}
-                  >
-                    <Cover cover={c} />
-                  </button>
-                ))}
-              </div>
-            )}
             {!!missing.length && (
               <>
                 <Missing fields={missing} />
@@ -313,11 +216,13 @@ function Assignment({ a, role }: { a: Task; role: Media }) {
   const chosen = selected.includes(me.id)
   const enabled = a.status === 'open'
   const canRemove = enabled || a.status === 'cancelled' || a.photoIds.length + a.videoIds.length > 1
-  const allowed = data.users.filter((u) => u.active && u[role] && !selected.includes(u.id))
+  const allowed = data.users.filter((u) => u.active && (me.director || u[role]) && !selected.includes(u.id))
+  const specialty = data.roleNames[role] || (role === 'photo' ? t('фотограф', 'photographer') : t('видеограф', 'videographer'))
+  const mismatch = t('Нужна другая специальность', 'Different specialty required') + ' · ' + specialty
   const claim = (take: boolean) =>
     run(
       () => api('tasks/' + a.id + '/claim', { role, take }),
-      take ? t('Вы взяли съёмку', 'Shoot claimed') : t('Вы отказались от съёмки', 'Shoot released'),
+      take ? (!me[role] ? mismatch : t('Вы взяли съёмку', 'Shoot claimed')) : t('Вы отказались от съёмки', 'Shoot released'),
     )
   const assign = (team: number[]) =>
     run(() => api('tasks/' + a.id, { [role + 'Ids']: team, updatedAt: a.updatedAt }))
@@ -334,7 +239,7 @@ function Assignment({ a, role }: { a: Task; role: Media }) {
           return (
             <div className="row" key={id}>
               <Avatar user={user} />
-              <span className="grow">{user.name}</span>
+              <span className="grow">{user.name}{!user[role] && <small className="skillWarning">{mismatch}</small>}</span>
               {canRemove && (
                 <button
                   disabled={busy}
@@ -349,9 +254,10 @@ function Assignment({ a, role }: { a: Task; role: Media }) {
             </div>
           )
         })}
-        {selected.length < 2 && (
+        {enabled && !chosen && !me[role] && <small className="skillWarning">{mismatch}</small>}
+        {(enabled || allowed.length > 0) && (
           <div className="row wrap">
-            {enabled && me[role] && !chosen && (
+            {enabled && !chosen && (
               <button className="primary small" disabled={busy} onClick={() => claim(true)}>
                 {selected.length ? t('Присоединиться', 'Join') : t('Взять съёмку', 'Claim shoot')}
               </button>
@@ -369,7 +275,7 @@ function Assignment({ a, role }: { a: Task; role: Media }) {
                 </option>
                 {allowed.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name}
+                    {u.name}{!u[role] && ' · ⚠ ' + t('другая роль','different role')}
                   </option>
                 ))}
               </select>
@@ -381,7 +287,8 @@ function Assignment({ a, role }: { a: Task; role: Media }) {
   )
 }
 export function Details({ a }: { a: Task }) {
-  const { data, t, today, l, open, run, busy } = useStudio()
+  const { t, open, run, busy } = useStudio()
+  const { remove } = useWorkspace()
   const [confirm, setConfirm] = useState(false)
   const labels = names(t)
   function change(part: Partial<Task>) {
@@ -390,21 +297,21 @@ export function Details({ a }: { a: Task }) {
   const status = stage(a)
   return (
     <Dialog title={labels.details + (a.id < 0 ? t(' · На устройстве', ' · Local') : ' #' + a.id)}>
-      <div className="stack">
-        <div className="row">
+      <div className="stack detailsStack">
+        <div className="row" data-task-id={a.id}>
           <StageLabel value={status} />
           <div className="grow" />
           <PinButton a={a} />
+          <button type="button" className="icon dangerIcon" aria-label={t('Удалить','Delete')} onClick={() => remove(a)}><Trash2/></button>
           <button className="outline small" onClick={() => open('edit', a.id)}>
             <Pencil />
             {t('Изменить', 'Edit')}
           </button>
         </div>
-        <Cover cover={a.cover} />
-        <h2>{titleOf(a, t)}</h2>
         <div className="row wrap">
           <Badges a={a} />
         </div>
+        <Inline task={a} change={change}/>
         {!!a.missing.length && (
           <div className="stack tight">
             {warning(a) && <Missing fields={a.missing} />}
@@ -414,26 +321,6 @@ export function Details({ a }: { a: Task }) {
                 : t('Вернуть отметку об уточнении', 'Restore warning')}
             </button>
           </div>
-        )}
-        <dl>
-          <dt>{t('Когда', 'When')}</dt>
-          <dd>{when(a, today, l, true)}</dd>
-          {(['location', 'customer', 'contact'] as const).map((key) => (
-            <div key={key}>
-              <dt>{labels[key]}</dt>
-              <dd>{a[key] || t('Не указано', 'Not provided')}</dd>
-            </div>
-          ))}
-          <dt>{t('Источник', 'Source')}</dt>
-          <dd>
-            {a.source === 'request' ? labels.requestLink : data.users.find((u) => u.id === a.createdBy)?.name}
-          </dd>
-        </dl>
-        {a.notes && (
-          <section>
-            <h4>{labels.notes}</h4>
-            <p className="pre">{a.notes}</p>
-          </section>
         )}
         {media.map((m) => a[m] && <Assignment key={m} a={a} role={m} />)}
         <TaskReminders task={a} />
@@ -458,7 +345,7 @@ export function Details({ a }: { a: Task }) {
             </div>
           ) : (
             <>
-              {(a.status === 'open' || a.status === 'processing') && (
+              {a.status === 'open' && (
                 <button className="danger" onClick={() => setConfirm(true)}>
                   {t('Отменить съёмку', 'Cancel shoot')}
                 </button>
@@ -468,13 +355,7 @@ export function Details({ a }: { a: Task }) {
                   {t('Вернуть в работу', 'Reopen')}
                 </button>
               )}
-              {status === 'busy' && (
-                <button className="outline" disabled={busy} onClick={() => change({ status: 'processing' })}>
-                  <Clock3 />
-                  {t('На обработку', 'Start editing')}
-                </button>
-              )}
-              {(status === 'processing' || status === 'busy') && (
+              {a.status === 'open' && !!(a.photoId || a.videoId) && (
                 <button className="complete small" disabled={busy} onClick={() => change({ status: 'done' })}>
                   <Check />
                   {t('Съёмка сдана', 'Delivered')}

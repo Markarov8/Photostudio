@@ -1,18 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
+import { DateInput } from './DateInput'
+import { useState } from 'react'
 import {
+  SlidersHorizontal,
+  Sparkles, Camera,
   MoreHorizontal,
   CalendarDays,
   MapPin,
   UserRoundPlus,
   Pin,
   GripVertical,
-  Pencil,
   ChevronDown,
-  PanelsTopLeft,
   Columns3,
   List,
   Plus,
-  Clock3,
+  TriangleAlert,
   Check,
   Link2,
   X,
@@ -43,7 +44,8 @@ import {
 } from './model'
 import { beginMove } from './drag'
 import { BigCalendar } from './Calendar'
-import { PinButton, Avatar, Badges, Cover, IconButton, StageLabel, Dialog, CalendarGrid, Empty } from './ui'
+import { useWorkspace } from './Workspace'
+import { PinButton, Avatar, Badges, IconButton, StageLabel, Dialog, CalendarGrid, Empty } from './ui'
 
 function Owners({ a }: { a: Task }) {
   const { data, t } = useStudio()
@@ -62,7 +64,7 @@ function Owners({ a }: { a: Task }) {
     <div className="owners">
       <span className="avatars">
         {users.length ? (
-          users.map((u) => <Avatar key={u.id} user={u} size={27} />)
+          users.slice(0, 3).map((u) => <Avatar key={u.id} user={u} size={27} />)
         ) : (
           <span className="vacancy">
             <UserRoundPlus />
@@ -77,61 +79,10 @@ function Owners({ a }: { a: Task }) {
   )
 }
 function CardMenu({ a }: { a: Task }) {
-  const { t, run, open } = useStudio()
-  const [shown, show] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!shown) return
-    function outside(e: Event) {
-      if (!ref.current?.contains(e.target as Node)) show(false)
-    }
-    function escape(e: KeyboardEvent) {
-      if (e.key === 'Escape') show(false)
-    }
-    document.addEventListener('pointerdown', outside)
-    document.addEventListener('focusin', outside)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('pointerdown', outside)
-      document.removeEventListener('focusin', outside)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [shown])
-
-  return (
-    <div className="menuControl" ref={ref}>
-      <IconButton title={t('Действия', 'Actions')} onClick={() => show(!shown)}>
-        <MoreHorizontal />
-      </IconButton>
-      {shown && (
-        <div className="pop stack" onClick={() => show(false)}>
-          <button onClick={() => open('details', a.id)}>
-            <PanelsTopLeft />
-            {t('Открыть', 'Open')}
-          </button>
-          <button onClick={() => open('edit', a.id)}>
-            <Pencil />
-            {t('Изменить', 'Edit')}
-          </button>
-          {stage(a) === 'busy' && (
-            <button
-              onClick={() =>
-                run(() =>
-                  api('tasks/' + a.id, {
-                    updatedAt: a.updatedAt,
-                    status: 'processing',
-                  }),
-                )
-              }
-            >
-              <Clock3 />
-              {t('На обработку', 'Start editing')}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  )
+  const { t } = useStudio()
+  const { actions } = useWorkspace()
+  return <button type="button" className="icon" aria-label={t('Действия', 'Actions')} title={t('Действия', 'Actions')}
+    onClick={e => actions(e, a)}><MoreHorizontal/></button>
 }
 function ArchiveIcon({ a }: { a: Task }) {
   const { t, open } = useStudio()
@@ -158,18 +109,20 @@ function ArchiveIcon({ a }: { a: Task }) {
   )
 }
 function Card({ a, list = false }: { a: Task; list?: boolean }) {
-  const { data, t, today, l, open, run, busy, notify } = useStudio()
-  const available = media.filter((m) => needs(a, m) && data.me[m])
+  const { data, t, today, l, open, run, busy, notify, conflicts } = useStudio()
+  const available = media.filter((m) => needs(a, m))
+  const clash = conflicts.get(a.id)
   const current = stage(a)
-  const drag = !list && !busy && a.status !== 'cancelled'
-  function change(status: 'processing' | 'done' | 'open', clear = false) {
+  const drag = !list && !busy && a.status === 'open' && current !== 'shooting'
+  function change(status: 'done' | 'open', clear = false) {
     run(() =>
       api('tasks/' + a.id, { updatedAt: a.updatedAt, status, ...(clear ? { photoIds: [], videoIds: [] } : {}) }),
     )
   }
   function move(to: Stage) {
     if (to === current) return
-    if (current === 'free') return notify(t('Сначала назначьте исполнителя', 'Assign someone first'), true)
+    if (to === 'shooting') return notify(t('Этап сменится автоматически в начале съёмки','Stage changes automatically at the start'))
+    if (current === 'free') return open('details', a.id)
     if (
       to === 'free' &&
       !confirm(
@@ -180,18 +133,20 @@ function Card({ a, list = false }: { a: Task; list?: boolean }) {
       )
     )
       return
-    change(to === 'processing' ? 'processing' : 'open', to === 'free')
+    change('open', to === 'free')
   }
   const show = () => open('details', a.id)
   const claim = () =>
     available.length === 1
       ? run(
           () => api('tasks/' + a.id + '/claim', { role: available[0], take: true }),
-          t('Съёмка назначена вам', 'Shoot assigned to you'),
+          data.me[available[0]] ? t('Съёмка назначена вам', 'Shoot assigned to you') :
+            t('Назначено. Нужна другая специальность', 'Assigned. different specialty required') + ' · ' + (data.roleNames[available[0]] ||
+              (available[0] === 'photo' ? t('фотограф', 'photographer') : t('видеограф', 'videographer'))),
         )
       : show()
   return (
-    <article
+    <article data-task-id={a.id}
       onPointerDown={
         drag
           ? (e) =>
@@ -202,12 +157,11 @@ function Card({ a, list = false }: { a: Task; list?: boolean }) {
       }
       className={
         'card' +
-        (a.status === 'cancelled' ? ' faded' : '') +
+        (a.status !== 'open' ? ' faded' : '') +
         (warning(a) ? ' warning' : '') +
         (list ? ' listCard' : '')
       }
     >
-      {!list && <Cover cover={a.cover} />}
       <div className="cardBody">
         <div className="cardTop">
           {drag && (
@@ -237,7 +191,8 @@ function Card({ a, list = false }: { a: Task; list?: boolean }) {
             {a.location || t('Место не указано', 'Location missing')}
           </span>
         </div>
-        {list && <StageLabel value={stage(a)} />}
+        {clash && <button className="clashPill" onClick={show}><TriangleAlert/>{t('Накладка','Conflict')} · {clash.length}</button>}
+        {list && a.status === 'open' && <StageLabel value={stage(a)} />}
         <footer>
           <Owners a={a} />
           {a.status === 'open' && !!available.length ? (
@@ -251,10 +206,10 @@ function Card({ a, list = false }: { a: Task; list?: boolean }) {
               </button>
             )
           )}
-          {['busy', 'processing'].includes(current) && (
+          {a.status === 'open' && !!(a.photoId || a.videoId) && (
             <button className="small complete" disabled={busy} onClick={() => change('done')}>
               <Check />
-              {t('Съёмка сдана', 'Delivered')}
+              {t('Готово', 'Delivered')}
             </button>
           )}
         </footer>
@@ -279,9 +234,7 @@ function Filters({ filter: f, update, page, reset }: Pick<Tools, 'filter' | 'upd
   const choices: Stage[] =
     page === 'history'
       ? ['done', 'cancelled']
-      : page === 'calendar'
-        ? [...stages, 'done', 'cancelled']
-        : [...stages, 'cancelled']
+      : [...stages, 'done', 'cancelled']
   return (
     <section className="filterBar" aria-label={names(t).filters}>
       <select
@@ -367,8 +320,7 @@ export function DateDialog({ month, setMonth, date, selectDate, page }: Tools) {
         <CalendarGrid
           tasks={data.tasks.filter(
             (a) =>
-              page === 'calendar' ||
-              (page === 'history' ? ['done', 'cancelled'].includes(a.status) : a.status !== 'done'),
+              page !== 'history' || a.status !== 'open',
           )}
           month={month}
           setMonth={setMonth}
@@ -377,13 +329,7 @@ export function DateDialog({ month, setMonth, date, selectDate, page }: Tools) {
         />
         <label>
           {names(t).date}
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => {
-              if (e.target.value) selectDate(e.target.value)
-            }}
-          />
+          <DateInput label={names(t).date} value={date} change={selectDate}/>
         </label>
         <div className="row">
           <button className="outline" onClick={() => select('')}>
@@ -412,6 +358,7 @@ export function Board({
   reset,
 }: Tools & { search: string }) {
   const { t, l, open, today, data } = useStudio()
+  const [expanded, expand] = useState(false)
   const [mode, setMode] = useState(localStorage.getItem('kadr-view') || 'board')
   function view(s: string) {
     localStorage.setItem('kadr-view', s)
@@ -420,10 +367,11 @@ export function Board({
   const calendar = page === 'calendar',
     history = page === 'history'
   const list = calendar || history || mode === 'list'
+  const first = page === 'board' && data.tasks.length === 0 && !date && !search
   const count = [f.classId, f.format, f.person, f.pin, f.flag, f.stage].filter(Boolean).length
   const filtered = data.tasks.filter((a) => {
     const archived = ['done', 'cancelled'].includes(a.status)
-    if (!calendar && (history ? !archived : a.status === 'done')) return false
+    if (history && !archived) return false
     if ((page === 'mine' || f.personal) && !mine(a, data.me)) return false
     if (f.format && !(f.format === 'photo' ? a.photo : a.video)) return false
     if (f.classId && a.classId !== f.classId) return false
@@ -479,6 +427,9 @@ export function Board({
           </button>
         )}
         <div className="row">
+          <button className={'outline filters' + (count ? ' active' : '')} aria-expanded={expanded} aria-label={names(t).filters} onClick={() => expand(!expanded)}>
+            <SlidersHorizontal/><span>{names(t).filters}</span>{count || null}
+          </button>
           <button
             className={'outline dateButton' + (date ? ' active' : '')}
             onClick={() => (date ? selectDate('') : open('dates'))}
@@ -489,7 +440,7 @@ export function Board({
           </button>
         </div>
       </div>
-      <Filters filter={f} update={update} page={page} reset={reset} />
+      {expanded && <Filters filter={f} update={update} page={page} reset={reset} />}
       {calendar && (
         <BigCalendar month={month} setMonth={setMonth} value={date} select={selectDate} tasks={filtered} />
       )}
@@ -510,19 +461,14 @@ export function Board({
             ))}
           </div>
           {stages.map((value) => {
-            const group = tasks.filter(
-              (a) =>
-                (a.status === 'cancelled'
-                  ? (a.cancelledFrom ?? (a.photoId || a.videoId ? 'busy' : 'free'))
-                  : stage(a)) === value,
-            )
-            if (value === 'processing' && !history)
-              group.sort((a, b) => Number(pinnedFor(b, data)) - Number(pinnedFor(a, data)) || sortByDate(b, a))
+            const group = tasks.filter(a => a.boardStage === value)
+              .sort((a,b) => Number(a.status !== 'open') - Number(b.status !== 'open') ||
+                Number(pinnedFor(b,data)) - Number(pinnedFor(a,data)) || (value === 'shooting' ? -1 : 1) * sortByDate(a,b))
             return (
               <section key={value} className="column" data-stage={value}>
                 <header>
                   <StageLabel value={value} />
-                  <span className="count">{group.length}</span>
+                  <span className="count">{group.filter(a => a.status === 'open').length}</span>
                   {value === 'free' && (
                     <IconButton title={names(t).create} onClick={() => open('create')}>
                       <Plus />
@@ -532,13 +478,22 @@ export function Board({
                 {group.map((a) => (
                   <Card key={a.id} a={a} />
                 ))}
-                {!group.length && <Empty />}
+                {!group.length && (first ? <div className={'startColumn ' + value}>
+                  {value === 'free' ? <>
+                    <button className="draftLink" onClick={() => open('create')}><Plus/>{t('Добавить съёмку','Add a shoot')}</button>
+                    <button className="draftLink" onClick={() => open('fromText')}><Sparkles/>{t('Заполнить из письма','Paste a request')}</button>
+                  </> : value === 'busy' ? <>
+                    <CalendarCheck2/><span>{t('Здесь появятся съёмки, когда вы назначите команду.','Assign a crew to schedule a shoot.')}</span>
+                  </> : <>
+                    <Camera/><span>{t('В назначенное время съёмка перейдёт сюда сама.','Shoots appear here at their start time.')}</span>
+                  </>}
+                </div> : <Empty />)}
               </section>
             )
           })}
         </div>
       )}
-      {!tasks.length && (!calendar || date) && (
+      {!tasks.length && (!first || list) && (!calendar || date) && (
         <div className="noResults">
           {list && <Empty />}
           {!!count || date || search || f.personal ? (

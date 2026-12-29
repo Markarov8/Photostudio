@@ -1,3 +1,4 @@
+import { MonthButton } from './When'
 import {
   useEffect,
   useLayoutEffect,
@@ -23,6 +24,7 @@ import {
   warning,
   when,
   type Task,
+  dayFirst,
   type Translate,
 } from './model'
 import { IconButton } from './ui'
@@ -139,7 +141,7 @@ export function MiniCalendar({ month, setMonth, value, select, tasks }: Props) {
   return (
     <div ref={wrapper} className="calendar miniWeeks">
       <header>
-        <strong className="grow">{monthName(visibleMonth, l)}</strong>
+        <MonthButton month={visibleMonth} pick={d => {setMonth(d); setAnchor(monday(d)); setFocus(monday(d)); offset.current=0; viewport.current!.scrollTop = buffer * height()}}>{monthName(visibleMonth, l)}</MonthButton>
         <IconButton title={t('Предыдущий месяц', 'Previous month')} onClick={() => page(-1)}>
           <ChevronLeft />
         </IconButton>
@@ -161,7 +163,8 @@ export function MiniCalendar({ month, setMonth, value, select, tasks }: Props) {
                 <button
                   key={day}
                   type="button"
-                  aria-label={day}
+                  aria-label={dayFirst(day)}
+                  data-calendar-day={day}
                   aria-pressed={day === value}
                   tabIndex={day >= focus && diff(day, focus) < 42 ? 0 : -1}
                   className={[
@@ -183,20 +186,13 @@ export function MiniCalendar({ month, setMonth, value, select, tasks }: Props) {
   )
 }
 
-type Schedule = Pick<Task, 'date' | 'endDate' | 'time' | 'endTime'>
+type Schedule = Pick<Task, 'date' | 'endDate' | 'time'>
 // Calendar days are civil dates. Moving across a DST boundary must keep
 // the same wall clock times. Only a timed drop changes the clock values.
 function shifted(task: Task, date: string, at?: number): Schedule {
   const span = task.endDate && task.date ? diff(task.endDate, task.date) : 0
-  const result = { date, endDate: task.endDate ? addDays(date, span) : '', time: task.time, endTime: task.endTime }
-  if (at !== undefined) {
-    result.time = clock(at)
-    if (task.endTime && task.time) {
-      const finish = span * 1440 + minutes(task.endTime) + at - minutes(task.time)
-      result.endTime = clock(finish % 1440)
-      result.endDate = finish >= 1440 ? addDays(date, Math.floor(finish / 1440)) : ''
-    }
-  }
+  const result = { date, endDate: task.endDate ? addDays(date, span) : '', time: task.time }
+  if (at !== undefined) result.time = clock(at)
   return result
 }
 
@@ -322,7 +318,7 @@ function Chip({
 }) {
   const { t, l, data, today } = useStudio()
   const category = data.classes.find((c) => c.id === task.classId)
-  const cancelled = task.status === 'cancelled'
+  const closed = task.status !== 'open'
   const title = titleOf(task, t)
   const status = names(t)[stage(task)]
   const text = [title, when(task, today, l, true), category?.name, status, task.location].filter(Boolean).join(', ')
@@ -344,12 +340,11 @@ function Chip({
       aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
       {...controls.handlers(task)}
     >
-      {cancelled && <span className="calCancelled">{status}</span>}
+      {closed && <span className="calCancelled">{status}</span>}
       {pinnedFor(task, data) && <Pin className="calPin" />}
       {task.time && (
         <time>
           {task.time}
-          {task.endTime && !spans(task) && <span>–{task.endTime}</span>}
         </time>
       )}
       <span className="calName">{title}</span>
@@ -411,7 +406,7 @@ function WeekRow({ from, month, value, select, tasks, controls }: RowProps) {
             <button
               type="button"
               className="calDate"
-              aria-label={day}
+              aria-label={dayFirst(day)}
               aria-current={day === today ? 'date' : undefined}
               aria-pressed={selected}
               onClick={() => select(selected ? '' : day)}
@@ -421,7 +416,7 @@ function WeekRow({ from, month, value, select, tasks, controls }: RowProps) {
             </button>
             <button
               className="calAdd"
-              aria-label={names(t).create + ' ' + day}
+              aria-label={names(t).create + ' ' + dayFirst(day)}
               type="button"
               onClick={() => {
                 select(day)
@@ -467,7 +462,7 @@ function timedLayout(tasks: Task[]) {
     lanes: number[] = []
   for (const task of [...tasks].sort(sortByDate)) {
     const from = minutes(task.time)
-    const to = Math.min(1440, Math.max(from + 26, task.endTime ? minutes(task.endTime) : from + 60))
+    const to = Math.min(1440, from + 36)
     if (lanes.every((until) => until <= from)) {
       group = []
       lanes = []
@@ -550,7 +545,7 @@ function Timeline({ from, controls, tasks, value, select }: RowProps) {
               >
                 <button
                   className="calEmptyTime"
-                  aria-label={t('Выбрать день', 'Select day') + ' ' + day}
+                  aria-label={t('Выбрать день', 'Select day') + ' ' + dayFirst(day)}
                   onClick={() => select(day === value ? '' : day)}
                 />
                 {timedLayout(timed.filter((a) => a.date === day)).map(({ task, from, to, lane, width }) => (
@@ -625,7 +620,7 @@ export function BigCalendar({ month, setMonth, value, select, tasks }: Props) {
           <IconButton title={previous} onClick={() => page(-1)}>
             <ChevronLeft />
           </IconButton>
-          <strong aria-live="polite">{weekly ? weekName(first, l) : monthName(month, l)}</strong>
+          <MonthButton month={month} pick={move}>{weekly ? weekName(first, l) : monthName(month, l)}</MonthButton>
           <IconButton title={next} onClick={() => page(1)}>
             <ChevronRight />
           </IconButton>

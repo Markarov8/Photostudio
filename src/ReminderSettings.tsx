@@ -264,7 +264,7 @@ export function NotificationSettings() {
           onChange={(e) => save({ channel: e.target.value as Preferences['channel'] })}
         >
           <option value="inapp">{t('В приложении', 'In app')}</option>
-          <option value="push" disabled={data.demo}>
+          <option value="push" disabled={data.demo || data.hosted}>
             {t('В приложении и push', 'In app and push')}
           </option>
           <option value="off">{t('Выключены', 'Off')}</option>

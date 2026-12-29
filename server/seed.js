@@ -19,7 +19,7 @@ export function seed({createUser,createTask,createClass,today}) {
   shoot('Портреты преподавателей',3,'12:30','Фотостудия, каб. 204',{classId:portraits})
   shoot('Съёмка на документы',0,'10:00','Фотостудия, каб. 204',{classId:portraits,photoId:maria})
   shoot('Финал по баскетболу',1,'16:30','Спортивный комплекс',{classId:sport,photoId:ilya,video:true,videoId:alex})
-  shoot('Научная конференция',4,'09:30','Конференц-зал, 3 этаж',{classId:events,photoId:dan,endDate:day(5),endTime:'16:00'})
+  shoot('Научная конференция',4,'09:30','Конференц-зал, 3 этаж',{classId:events,photoId:dan,endDate:day(5),notes:'Окончание в 16:00'})
   shoot('Студенческая весна',-1,'18:00','Дворец культуры',{classId:events,photoId:ilya,videoId:dan,video:true})
   shoot('Заседание учёного совета',-2,'12:00','Зал заседаний, корп. 1',{photoId:maria})
   shoot('Встреча выпускников',-6,'14:00','Главный корпус',{status:'done',photoId:dan,video:true,videoId:alex})

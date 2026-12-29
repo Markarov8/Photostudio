@@ -17,16 +17,17 @@ const { output } = Array.isArray(built) ? built[0] : built
 if (output.length !== 1 || output[0].type !== 'chunk') throw new Error('Expected a single sync bundle')
 
 const worker = readFileSync('public/sw.js', 'utf8') + '\n;' + output[0].code
-const assets = readdirSync('dist/assets').sort()
+const dir = process.argv.includes('--sites') ? '.studio-ui' : 'dist'
+const assets = readdirSync(dir + '/assets').sort()
   .filter(file => /-[\w-]{8}\.(?:css|js|woff2|svg|png|webp)$/.test(file))
   .map(file => '/assets/' + file)
 const paths = [
   '/index.html', '/manifest.webmanifest', '/mark.svg', '/icon-192.png', '/icon-512.png',
-  '/covers.webp', '/people.webp', ...assets,
+  ...assets,
 ]
 const files = Object.fromEntries(paths.map(path => [
-  path, 'sha256-' + createHash('sha256').update(readFileSync('dist' + path)).digest('base64'),
+  path, 'sha256-' + createHash('sha256').update(readFileSync(dir + path)).digest('base64'),
 ]))
 const version = createHash('sha256').update(JSON.stringify(files)).update(worker).digest('hex')
 const name = 'kadr-static-' + version
-writeFileSync('dist/sw.js', 'self.__KADR_STATIC=' + JSON.stringify({ name, files }) + ';\n' + worker)
+writeFileSync(dir + '/sw.js', 'self.__KADR_STATIC=' + JSON.stringify({ name, files }) + ';\n' + worker)

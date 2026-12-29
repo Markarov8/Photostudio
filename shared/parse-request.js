@@ -179,7 +179,6 @@ export function readRequest(text, now, timeZone) {
       date: calendar.date,
       time: calendar.time,
       endDate: calendar.endDate || '',
-      endTime: calendar.endTime || '',
       location: venueName(tidy(location || hints.location)),
       customer: tidy(customer || hints.customer, 150),
       contact: tidy(contact) || named.contact || '',

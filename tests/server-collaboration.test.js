@@ -69,11 +69,12 @@ test('staff can edit, credit, deliver and cancel another person’s incomplete m
   const task = await director('tasks', initial)
   assert.deepEqual(task.missing, ['title', 'location', 'customer', 'contact'])
   assert.equal(task.endDate, initial.endDate)
-  assert.equal(task.endTime, initial.endTime)
+  assert.equal(task.endTime, undefined)
+  assert.match(task.notes, /Окончание в 01:00/)
   const path = 'tasks/' + task.id
   for (const bad of [
     { status: 'processing' }, { status: 'done' }, { photoIds: [99999] }, { videoIds: [2] },
-    { endDate: '2030-12-30' }, { endDate: '2030-12-31' }, { endTime: '24:20' }
+    { endDate: '2030-12-30' }, { endTime: '24:20' }
   ]) await video(path, { ...bad, updatedAt: task.updatedAt }, 400)
 
   const done = await video(path, { updatedAt: task.updatedAt, status: 'done', photoIds: [2], globalPin: true })

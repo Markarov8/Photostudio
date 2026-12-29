@@ -25,16 +25,16 @@ export type Fields = {
   photo: boolean
   video: boolean
   endDate: string
-  endTime: string
   classId: string
-  cover: string
   clarified: boolean
 }
 export type ShootClass = { id: string; name: string; color: string }
 export type RoleNames = Record<'director' | Media, string>
 export type Comment = { authorId: number; at: string; text: string }
 export type Task = Fields & {
-  cancelledFrom?: 'processing' | 'busy' | 'free'
+  shortTitle?: string
+  boardStage?: ActiveStage
+  deleted?: boolean
   globalPin: boolean
   comments: Comment[]
   archives: string[]
@@ -49,7 +49,7 @@ export type Task = Fields & {
   source: 'staff' | 'request'
   archive: string
   missing: string[]
-  status: 'open' | 'processing' | 'done' | 'cancelled'
+  status: 'open' | 'done' | 'cancelled'
 }
 export type Preferences = {
   language: Language
@@ -65,8 +65,10 @@ export type State = {
   roleNames: RoleNames
   taskReminders: Record<number, number[]>
   studioId: string
+  revision?: string
   sessionExpiresAt: number
   sync?: SyncStatus
+  hosted?: boolean
   me: User
   allowRequests: boolean
   users: User[]
@@ -82,27 +84,28 @@ export type State = {
 export type Page = 'board' | 'mine' | 'calendar' | 'history' | 'team'
 export type Panel =
   | 'create'
+  | 'fromText'
   | 'details'
   | 'edit'
   | 'profile'
   | 'settings'
   | 'notifications'
   | 'member'
-  | 'preview'
   | 'roles'
   | 'requestLink'
   | 'dates'
   | 'sync'
 export type View = { panel: Panel; id?: number }
-export type Stage = 'free' | 'busy' | 'processing' | 'done' | 'cancelled'
-export const stages: Stage[] = ['free', 'busy', 'processing']
+export type ActiveStage = 'free' | 'busy' | 'shooting'
+export type Stage = ActiveStage | 'done' | 'cancelled'
+export const stages: ActiveStage[] = ['free', 'busy', 'shooting']
 export const media: Media[] = ['photo', 'video']
 export const owner = (a: Task, m: Media) => (m === 'photo' ? a.photoId : a.videoId)
 export const needs = (a: Task, m: Media) => a[m] && !owner(a, m)
 export const ids = (a: Task, m: Media): number[] =>
   a[m === 'photo' ? 'photoIds' : 'videoIds'] ?? (owner(a, m) ? [owner(a, m)!] : [])
 export const mine = (a: Task, user: User) => media.some((m) => ids(a, m).includes(user.id))
-export const stage = (a: Task): Stage => (a.status !== 'open' ? a.status : a.photoId || a.videoId ? 'busy' : 'free')
+export const stage = (a: Task): Stage => (a.status === 'open' ? a.boardStage ?? 'free' : a.status)
 export const warning = (a: Task) => a.missing.length > 0 && !a.clarified
 export const pinnedFor = (a: Task, s: State) => a.globalPin || s.pins.includes(a.id)
 export const includesDate = (a: Task, d: string) => !!a.date && a.date <= d && (a.endDate || a.date) >= d
@@ -119,6 +122,7 @@ export const addDays = (d: string, n: number) => dayISO(new Date(Date.parse(d) +
 export const sortByDate = (a: Task, b: Task) =>
   ((a.date || '9999') + a.time).localeCompare((b.date || '9999') + b.time) || b.id - a.id
 export const todayAt = (timeZone: string) => new Intl.DateTimeFormat('sv-SE', { timeZone }).format(new Date())
+export const dayFirst = (iso: string) => iso.split('-').reverse().join('.')
 export const dateText = (d: string, today: string, lang: Language, long = false) => {
   if (!d) return lang === 'ru' ? 'Дата не указана' : 'Date missing'
   if (!long) {
@@ -126,20 +130,15 @@ export const dateText = (d: string, today: string, lang: Language, long = false)
     if (d === addDays(today, 1)) return lang === 'ru' ? 'Завтра' : 'Tomorrow'
     if (d === addDays(today, -1)) return lang === 'ru' ? 'Вчера' : 'Yesterday'
   }
-  return new Date(d).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'en-GB', {
-    day: 'numeric',
-    month: long ? 'long' : 'short',
-    year: long || d.slice(0, 4) !== today.slice(0, 4) ? 'numeric' : undefined,
-    timeZone: 'UTC',
-  })
+  return dayFirst(d)
 }
 export function when(a: Task, today: string, l: Language, long = false) {
   const format = (d: string) => dateText(d, today, l, long)
   const day = format(a.date)
   const start = a.time || (l === 'ru' ? 'Время не указано' : 'Time missing')
   if (a.endDate && a.endDate !== a.date)
-    return day + ', ' + start + ' – ' + format(a.endDate) + (a.endTime ? ', ' + a.endTime : '')
-  return day + ', ' + start + (a.endTime ? '–' + a.endTime : '')
+    return day + ', ' + start + ' – ' + format(a.endDate)
+  return day + ', ' + start
 }
 export const archiveLinks = (a: Task) => a.archives ?? (a.archive ? [a.archive] : [])
 export function archiveHref(value: string) {
@@ -162,9 +161,9 @@ export const names = (t: Translate) => ({
   calendar: t('Календарь', 'Calendar'),
   history: t('История', 'History'),
   team: t('Команда', 'Team'),
-  free: t('Свободные', 'Unassigned'),
-  busy: t('В работе', 'Assigned'),
-  processing: t('На обработке', 'Editing'),
+  free: t('Нужен сотрудник', 'Crew needed'),
+  busy: t('Запланировано', 'Scheduled'),
+  shooting: t('Съёмка в процессе', 'In progress'),
   done: t('Завершено', 'Completed'),
   cancelled: t('Отменено', 'Cancelled'),
   photo: t('Фото', 'Photo'),
@@ -175,7 +174,6 @@ export const names = (t: Translate) => ({
   edit: t('Изменить съёмку', 'Edit shoot'),
   details: t('Съёмка', 'Shoot'),
   member: t('Сотрудник', 'Team member'),
-  preview: t('Размер экрана', 'Screen size'),
   notifications: t('Уведомления', 'Notifications'),
   filters: t('Фильтры', 'Filters'),
   requestLink: t('Форма заявки', 'Request form'),
@@ -191,7 +189,6 @@ export const names = (t: Translate) => ({
   director: t('Директор', 'Director'),
   classId: t('Класс', 'Class'),
   endDate: t('Дата окончания', 'End date'),
-  endTime: t('Время окончания', 'End time'),
 })
 export function roles(u: User, t: Translate, custom: RoleNames = emptyRoles) {
   return [
@@ -218,7 +215,7 @@ export function errorText(error: unknown, t: Translate) {
     forbidden: t('Недостаточно прав или неверный ключ.', 'Access denied or invalid key.'),
     unauthorized: t('Войдите снова.', 'Please sign in again.'),
     rate_limit: t('Слишком много попыток. Попробуйте позже.', 'Too many attempts. Try again later.'),
-    taken: t('Места в этой роли уже заняты.', 'All slots for this role are taken.'),
+    taken: t('Вы уже назначены на эту роль.', 'You already have this role.'),
     not_found: t('Запись не найдена.', 'Record not found.'),
     conflict: t(
       'Карточка изменилась. Откройте её заново и проверьте данные.',
@@ -240,6 +237,7 @@ export function errorText(error: unknown, t: Translate) {
 export type Helpers = {
   t: Translate
   l: Language
+  conflicts: Map<number, import('../shared/schedule').Collision[]>
   theme: Theme
   setTheme: (theme: Theme) => void
   notify: (msg: string, error?: boolean) => void

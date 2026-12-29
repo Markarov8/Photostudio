@@ -41,7 +41,7 @@ function QueuedItem({ item, request }: { item: Change; request: boolean }) {
     minutes: t('Напоминания', 'Reminders'),
     name: t('Название', 'Name'),
     color: t('Цвет', 'Color'),
-    cover: t('Обложка', 'Cover'),
+    deleted: t('Удалена', 'Deleted'),
     archive: t('Архив', 'Archive'),
     status: t('Статус', 'Status'),
     clarified: t('Без подсветки', 'Warning dismissed'),
@@ -50,13 +50,6 @@ function QueuedItem({ item, request }: { item: Change; request: boolean }) {
     if (key === 'status' && value === 'open') return t('Открыта', 'Open')
     if (key === 'status' && typeof value === 'string' && value in labels)
       return labels[value as keyof typeof labels]
-    if (key === 'cover' && value) {
-      const index = ['campus', 'stage', 'lecture', 'sport', 'studio', 'conference'].indexOf(String(value))
-      return t(
-        'Университет|Сцена|Лекция|Спорт|Студия|Конференция',
-        'Campus|Stage|Lecture|Sports|Studio|Conference',
-      ).split('|')[index]
-    }
     if (key === 'classId') return data.classes.find((c) => c.id === value)?.name || '—'
     if ((key === 'archives' || key === 'minutes') && Array.isArray(value)) return value.join(', ') || '—'
     if (Array.isArray(value)) return value.map((i) => data.users.find((u) => u.id === i)?.name).join(', ') || '—'
@@ -82,7 +75,7 @@ function QueuedItem({ item, request }: { item: Change; request: boolean }) {
         {action}
         {item.title ? ' · ' + item.title : ''}
       </strong>
-      <small>{new Date(item.at).toLocaleString(l)}</small>
+      <small>{new Date(item.at).toLocaleString(l === 'ru' ? 'ru-RU' : 'en-GB', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' })}</small>
       {item.error && (
         <>
           <div className="notice">{errorText(new Error(item.error), t)}</div>

@@ -5,26 +5,9 @@ import { atomic } from './storage.js'
 import { createPush } from './notify-push.js'
 import { changeKind, reminderKind, studioClock } from './notify-rules.js'
 
+import { defaults, maxOffset, offsets, preferencesSchema } from '../shared/preferences.js'
+
 const minute = 60000
-const maxOffset = 365 * 24 * 60
-const pages = ['board', 'mine', 'calendar', 'history', 'team']
-const kinds = ['new', 'changed', 'rescheduled', 'comment', 'assigned', 'unassigned', 'claimed',
-  'available', 'covered', 'cancelled', 'reminder', 'unclaimed']
-const unique = values => new Set(values).size === values.length
-const offsets = z.array(z.int().min(0).max(maxOffset)).max(32).refine(unique)
-const defaults = {
-  language: 'ru', channel: 'inapp', reminders: true,
-  home: 'board', order: pages, mutedKinds: [], reminderMinutes: [1440, 60],
-}
-const preferencesSchema = z.strictObject({
-  language: z.enum(['ru', 'en']),
-  channel: z.enum(['inapp', 'push', 'off']),
-  reminders: z.boolean(),
-  reminderMinutes: offsets,
-  mutedKinds: z.array(z.enum(kinds)).max(kinds.length).refine(unique),
-  home: z.enum(pages),
-  order: z.array(z.enum(pages)).length(pages.length).refine(unique),
-}).partial().refine(input => Object.keys(input).length > 0)
 const identifier = z.int().positive()
 
 function descending(values) {
@@ -77,9 +60,11 @@ export function createNotifications({ db, mutation, allUsers, allTasks, timeZone
     LEFT JOIN accountSettings USING(userId) WHERE userId=?`)
   const readOverrides = db.prepare('SELECT taskId,offsets FROM taskReminders WHERE userId=?')
   const pinned = db.prepare('SELECT 1 FROM pins WHERE userId=? AND taskId=?')
-  const pinList = db.prepare('SELECT taskId FROM pins WHERE userId=? ORDER BY taskId DESC')
+  const pinList = db.prepare(`SELECT p.taskId FROM pins p JOIN tasks t ON p.taskId=t.id
+    WHERE p.userId=? AND COALESCE(t.data->>'deleted',0)=0 ORDER BY p.taskId DESC`)
   const feed = db.prepare(`
-    SELECT id,taskId,kind,createdAt,read FROM notifications WHERE userId=? ORDER BY id DESC LIMIT 100
+    SELECT n.id,n.taskId,n.kind,n.createdAt,n.read FROM notifications n JOIN tasks t ON n.taskId=t.id
+    WHERE n.userId=? AND COALESCE(t.data->>'deleted',0)=0 ORDER BY n.id DESC LIMIT 100
   `)
   function preferences(id) {
     const row = readPreferences.get(id)

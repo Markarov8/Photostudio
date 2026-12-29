@@ -48,7 +48,7 @@ async function editLocation(page: Page, location: string) {
   await button(d, 'Изменить').click()
   await d.getByLabel('Место').fill(location)
   await button(d, 'Сохранить').click()
-  await expect(d.locator('dl')).toContainText(location)
+  await expect(d.locator('.inlineFields')).toContainText(location)
 }
 
 test('offline reload, local parsing, edits, assignment and pin sync exactly once with the real task ID', async ({
@@ -74,8 +74,8 @@ test('offline reload, local parsing, edits, assignment and pin sync exactly once
     )
   await button(d, 'Заполнить карточку').click()
   await expect(d.getByLabel('Название')).toHaveValue(title)
-  await expect(d.getByLabel('Дата')).toHaveValue('2030-05-12')
-  await expect(d.getByLabel('Время')).toHaveValue('11:30')
+  await expect(d.locator('input.dmyDate')).toHaveValue('12.05.2030')
+  await expect(d.locator('input[type=time]')).toHaveValue('11:30')
   await expect(d.getByLabel('Место')).toHaveValue('ауд. 201')
   await expect(button(d, 'Видео')).toHaveAttribute('aria-pressed', 'false')
   await button(d, 'Создать съёмку').click()
@@ -256,7 +256,7 @@ test('concurrent edit pauses sync until the user explicitly accepts the server v
   expect(await matching(request, title)).toEqual([winner])
 })
 
-test('offline claim loses the last place and reading all never hides newer alerts', async ({ page, request }) => {
+test('offline claim joins an existing crew and reading all never hides newer alerts', async ({ page, request }) => {
   const director = await state(request)
   const title = 'Кафедра ' + randomUUID().slice(0, 8)
   const payload = {
@@ -291,14 +291,11 @@ test('offline claim loses the last place and reading all never hides newer alert
     await request.post('/api/tasks', { data: { ...payload, title: title + ' Б' } })
   ).json()) as Task
   await page.context().setOffline(false)
-  await expect(page.getByText(/Конфликт/).first()).toBeVisible(synced)
-  await button(page, 'Открыть очередь').click()
-  await expect(dialog(page)).toContainText('Места в этой роли уже заняты')
-  await button(dialog(page), 'Закрыть').click()
+  await expect.poll(async () => (await matching(request, title))[0].photoIds, synced).toEqual([...owners, user.id])
   await button(page, 'Уведомления').click()
   await expect(dialog(page).locator('.alertRow.unread').filter({ hasText: next.title })).toHaveCount(1)
   await expect(dialog(page).locator('.alertRow:not(.unread)').filter({ hasText: title })).not.toHaveCount(0)
-  expect((await matching(request, title))[0].photoIds).toEqual(owners)
+  expect((await matching(request, title))[0].photoIds).toEqual([...owners, user.id])
 })
 
 test('interrupted response is retried using the same operation ID and never duplicates public intake', async ({

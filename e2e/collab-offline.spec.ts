@@ -49,6 +49,7 @@ test('offline class, multi-day shoot, thread and archives survive reload and syn
     await expect(page.locator('.syncBar')).toContainText('Нет связи')
     const panel = page.getByRole('dialog')
     await button(page, 'Настройки').click()
+    await button(panel, 'Основные').click()
     await panel.getByLabel('Главная вкладка').selectOption('mine')
     await expect(panel.getByLabel('Главная вкладка')).toHaveValue('mine')
     await button(panel, 'Закрыть').click()
@@ -58,16 +59,16 @@ test('offline class, multi-day shoot, thread and archives survive reload and syn
     await page.locator('.create').click()
     for (const [name, value] of [
       ['Название', title],
-      ['Дата', '2090-05-04'],
+      ['Дата', '04.05.2090'],
       ['Время', '19:00'],
       ['Место', 'Стадион'],
       ['Заказчик', 'Факультет'],
       ['Контакты', contact],
     ])
-      await panel.getByLabel(name, { exact: true }).fill(value)
-    await button(panel, 'Указать окончание').click()
-    await panel.getByLabel('Дата окончания').fill('2090-05-06')
-    await panel.getByLabel('Время окончания').fill('14:30')
+      await panel.getByLabel(name, { exact: true }).filter({ visible:true }).fill(value)
+    await panel.getByLabel('Несколько дней').check()
+    await panel.getByLabel('Дата окончания',{exact:true}).fill('06.05.2090')
+    await panel.getByPlaceholder('Уточнения по мероприятию').fill('Окончание в 14:30')
     await button(panel, 'Новый класс').click()
     await panel.getByLabel('Название класса').fill(label)
     await button(panel, 'Цвет 3').click()
@@ -76,7 +77,7 @@ test('offline class, multi-day shoot, thread and archives survive reload and syn
     await button(panel, 'Создать съёмку').click()
     await expect(panel).toHaveAccessibleName('Съёмка · На устройстве')
     await expect(panel.locator('.classTag')).toHaveText(label)
-    await expect(panel.locator('dl')).toContainText('14:30')
+    await expect(panel.locator('.inlineFields')).toContainText('14:30')
     await button(panel, 'Взять съёмку').click()
     await expect(panel.locator('.slot')).toContainText(employee.name)
     await button(panel, 'Закрепить').click()
@@ -105,8 +106,8 @@ test('offline class, multi-day shoot, thread and archives survive reload and syn
     await expect(panel.locator('.archiveRow')).toHaveText(links)
     await expect(panel.locator('.comment')).toContainText(comment)
     await expect(panel.locator('.classTag')).toHaveText(label)
-    await expect(panel.locator('dl')).toContainText(contact)
-    await expect(panel.locator('dl')).toContainText('14:30')
+    for (const part of contact.split(', ')) await expect(panel.locator('.contactStack')).toContainText(part)
+    await expect(panel.locator('.inlineFields')).toContainText('14:30')
     await expect(schedule.locator('summary')).toContainText('15 мин')
     const before = await state(second)
     expect(before.tasks.some((a) => a.title === title)).toBe(false)
@@ -126,7 +127,7 @@ test('offline class, multi-day shoot, thread and archives survive reload and syn
       date: '2090-05-04',
       endDate: '2090-05-06',
       time: '19:00',
-      endTime: '14:30',
+      notes: 'Окончание в 14:30',
       contact,
       photoIds: [employee.id],
       classId: category.id,
@@ -152,7 +153,7 @@ test('offline class, multi-day shoot, thread and archives survive reload and syn
   }
 })
 
-test('offline format edits cannot drop the final assignee from a shoot in processing', async ({
+test('offline format edits cannot drop the final assignee from a completed shoot', async ({
   page,
   context,
   request,
@@ -174,14 +175,14 @@ test('offline format edits cannot drop the final assignee from a shoot in proces
   })
   expect(created.ok()).toBe(true)
   const { id, updatedAt } = await created.json()
-  const processing = await request.post('/api/tasks/' + id, {
-    data: { updatedAt, photoIds: [employee.id], status: 'processing' },
+  const done = await request.post('/api/tasks/' + id, {
+    data: { updatedAt, photoIds: [employee.id], status: 'done' },
   })
-  expect(processing.ok()).toBe(true)
-  const original = await processing.json()
+  expect(done.ok()).toBe(true)
+  const original = await done.json()
   await page.goto('/?task=' + id)
   const panel = page.getByRole('dialog')
-  await expect(panel.locator('.stage')).toContainText('На обработке')
+  await expect(panel.locator('.stage')).toContainText('Завершено')
   await page.waitForFunction(() => !!navigator.serviceWorker.controller)
   await context.setOffline(true)
   await expect(page.locator('.syncBar')).toContainText('Нет связи')
@@ -193,7 +194,7 @@ test('offline format edits cannot drop the final assignee from a shoot in proces
   await expect(button(panel, 'Сохранить')).toBeEnabled()
   await button(panel, 'Отмена').click()
   await expect(panel.locator('.slot').first()).toContainText(employee.name)
-  await expect(panel.locator('.stage')).toContainText('На обработке')
+  await expect(panel.locator('.stage')).toContainText('Завершено')
   await button(panel, 'Закрыть').click()
   await button(page, 'Открыть очередь').click()
   await expect(panel).toContainText('В очереди нет изменений')

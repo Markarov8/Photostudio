@@ -207,7 +207,7 @@ export function Materials({ task: a }: { task: Task }) {
               {author && <Avatar user={author} />}
               <div className="grow">
                 <strong>{author?.name}</strong>{' '}
-                <small>{new Date(c.at).toLocaleString(l, { dateStyle: 'short', timeStyle: 'short' })}</small>
+                <small>{new Date(c.at).toLocaleString(l === 'ru' ? 'ru-RU' : 'en-GB', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' })}</small>
                 <p className="pre">{c.text}</p>
               </div>
             </div>

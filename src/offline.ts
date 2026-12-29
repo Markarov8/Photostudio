@@ -104,6 +104,7 @@ async function network<T>(path: string, body?: object, headers: Record<string, s
     cache: 'no-store',
     redirect: 'error',
   })
+  if (res.status === 204 && headers['X-Studio-Revision']) return undefined as T
   if (res.status >= 500) throw new Error('unavailable')
   const result = await res.json()
   if (!res.ok) throw new Rejected(result.error || 'invalid', res.status)
@@ -157,7 +158,6 @@ function apply(state: State, o: Change, result?: Task) {
       next = {
         // Defaults for older queued forms must not override explicit date ranges or class selections.
         endDate: '',
-        endTime: '',
         classId: '',
         globalPin: false,
         archives: [],
@@ -174,9 +174,6 @@ function apply(state: State, o: Change, result?: Task) {
     } else {
       const { comment, ...edits } = b
       next = { ...a, ...edits, id }
-      if (next.status === 'cancelled' && a.status !== 'cancelled')
-        next.cancelledFrom = a.status === 'processing' ? 'processing' : a.photoId || a.videoId ? 'busy' : 'free'
-      else if (next.status !== 'cancelled') delete next.cancelledFrom
       if (comment) next.comments = [...a.comments, { text: comment, authorId: state.me.id, at: o.at }]
     }
     if (b.archive !== undefined && !b.archives)
@@ -211,10 +208,12 @@ function upgrade(state: State) {
       state.preferences,
     )
     for (const a of state.tasks) {
+      if (String(a.status) === 'processing') a.status = 'open'
+      a.photoIds ??= a.photoId ? [a.photoId] : []
+      a.videoIds ??= a.videoId ? [a.videoId] : []
       a.comments ??= []
       a.archives ??= a.archive ? [a.archive] : []
       a.endDate ??= ''
-      a.endTime ??= ''
       a.classId ??= ''
       a.globalPin ??= false
     }
@@ -282,6 +281,7 @@ async function drain(snapshot: State, book: Book, scope: Scope, immediate?: Chan
     if (immediate === o) reply = result
     if ((o.path === 'tasks' || o.path === 'request') && o !== immediate) book.aliases[o.localId] = result.id
     if (result.updatedAt && o !== immediate) book.versions[revision(o)] = result.updatedAt
+    delete snapshot.revision
     apply(snapshot, o, result)
     applied = true
     book.items = book.items.filter((i) => i !== o)
@@ -298,12 +298,16 @@ async function drain(snapshot: State, book: Book, scope: Scope, immediate?: Chan
 }
 
 async function refresh(scope: Scope): Promise<State> {
+  const cached = await read<State>(scope)
   let current: State
+  let unchanged = false
   try {
-    current = await network<State>(scope)
+    const revision = valid(cached) && cached.revision
+    const latest = await network<State | undefined>(scope, undefined, revision ? { 'X-Studio-Revision': revision } : {})
+    unchanged = !latest
+    current = latest ?? cached!
   } catch (error) {
     if (error instanceof Rejected) throw error
-    const cached = await read<State>(scope)
     if (!valid(cached)) {
       await save({ [scope]: undefined })
       throw new Error('expired')
@@ -326,6 +330,7 @@ async function refresh(scope: Scope): Promise<State> {
   const book = (await read<Book>(journalKey(current))) || fresh()
   let offline = false
   if (book.items.length) {
+    unchanged = false
     const flushed = await drain(current, book, scope)
     offline = flushed.offline
     if (flushed.applied && !offline) {
@@ -345,13 +350,13 @@ async function refresh(scope: Scope): Promise<State> {
   const values: Record<string, unknown> = { [scope]: current }
   if (scope === 'state') {
     const { studioId, timeZone, allowRequests } = current
-    values.intake = { studioId, timeZone, allowRequests, me: null }
+    values.intake = { studioId, timeZone, allowRequests, me: null, hosted: current.hosted }
     // Resume forms left in other tabs even on browsers without Background Sync.
     const intake = values.intake as State
     const requests = await read<Book>(journalKey(intake))
     if (requests?.items.some((o) => !o.error) && !offline) await drain(intake, requests, 'intake')
   }
-  await save(values)
+  if (!unchanged) await save(values)
   return project(current, book, offline)
 }
 
@@ -379,13 +384,13 @@ async function mutate(scope: Scope, path: string, body: Payload) {
   const target = state.tasks?.find((a) => a.id === id)
   o.title ||= target?.title || ''
   // Prevent a stale form from overwriting an edit made in another local tab.
-  if (o.body.updatedAt && target?.updatedAt !== o.body.updatedAt) throw new Error('conflict')
+  if (o.body.updatedAt && target?.updatedAt !== o.body.updatedAt && !(o.body.deleted === false && !target)) throw new Error('conflict')
   if (target && o.path === 'tasks/' + target.id) {
     // Removing a format in the editor also removes its assignees. Reject a
     // locally invalid stage transition before it blocks the offline queue.
     const next = { ...target, ...o.body }
     if (
-      (next.status === 'processing' || next.status === 'done') &&
+      next.status === 'done' &&
       !((next.photo && next.photoIds.length) || (next.video && next.videoIds.length))
     )
       throw new Error('performer')

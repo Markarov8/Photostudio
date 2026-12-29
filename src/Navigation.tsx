@@ -1,3 +1,4 @@
+import { useWorkspace } from './Workspace'
 import { useEffect, useState } from 'react'
 import { CalendarDays, LayoutGrid, UserRound, UsersRound, History, GripVertical, CalendarClock } from 'lucide-react'
 import { api, pages, names, sortByDate, dateText, titleOf, useStudio, type Page } from './model'
@@ -7,6 +8,7 @@ const icons = { board: LayoutGrid, mine: UserRound, calendar: CalendarDays, hist
 export function Tabs({ page, go }: { page: Page; go: (page: Page) => void }) {
   const { data, t, run, busy } = useStudio()
   const labels = names(t)
+  const { settings } = useWorkspace()
   const order = data.preferences.order ?? pages
   function move(from: Page, to: Page) {
     if (busy || !to || from === to) return
@@ -17,6 +19,7 @@ export function Tabs({ page, go }: { page: Page; go: (page: Page) => void }) {
   return (
     <nav>
       {order.map((p, i) => {
+        if (settings.hidden.includes(p)) return null
         const Icon = icons[p]
         return (
           <button
@@ -65,7 +68,7 @@ export function Upcoming() {
   const tasks = data.tasks
     .filter((a) => {
       if (a.status !== 'open' || !a.date) return false
-      const through = a.endTime || (a.endDate && a.endDate !== a.date ? '23:59' : a.time || '23:59')
+      const through = a.endDate && a.endDate !== a.date ? '23:59' : a.time || '23:59'
       return (a.endDate || a.date) + 'T' + through >= current
     })
     .sort(sortByDate)
@@ -77,6 +80,7 @@ export function Upcoming() {
         <span>{t('Запланировано', 'Scheduled')}</span>
       </div>
       <button
+        data-task-id={next?.id}
         className="nextShoot"
         disabled={!next}
         onClick={() => next && open('details', next.id)}

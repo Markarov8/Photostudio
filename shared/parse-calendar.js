@@ -129,13 +129,11 @@ export function readCalendar(text, now, timeZone) {
   const today = new Date(local + 'T00:00:00Z')
   const days = readDates(text, today)
   let rest = days?.rest ?? text
-  let endDate = days?.endDate || ''
-  let endTime = ''
+  const endDate = days?.endDate || ''
   let time = days?.time || ''
   const hours = !time && (rest.match(timePair) || rest.match(hourPair))
   if (hours) {
     time = readClock(hours.groups.start)
-    endTime = readClock(hours.groups.end)
     rest = rest.replace(hours[0], '\n')
   }
   // Only an explicit time label or preposition distinguishes "в 10.05"
@@ -145,12 +143,16 @@ export function readCalendar(text, now, timeZone) {
   if (!hours) {
     const [clock, value] = findTime(rest)
     if (clock) rest = rest.replace(clock, '\n')
-    if (time) endTime = value
-    else time = value
+    if (!time) time = value
   }
-  if (time && endTime && endTime < time && (!endDate || endDate === date)) {
-    if (!days && date) endDate = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10)
-    else endTime = ''
-  }
-  return { date, time, endDate, endTime, rest }
+  return { date, time, endDate: endDate === date ? '' : endDate, rest }
+}
+
+// Used only in memory to warn about overlaps. Never a required task field.
+// Ignore a quoted old interval after a user has changed the scheduled start.
+export function finishInNotes(text = '', start) {
+  const match = text.match(timePair) || text.match(hourPair)
+  if (match) return readClock(match.groups.start) === start ? readClock(match.groups.end) : ''
+  const explicit = text.match(/(?<!\p{L})(?:окончание|завершение|до|ends?|until) *(?:в |at |: *)?(\d{1,2}:\d{2})(?!\d)/iu)
+  return explicit ? readClock(explicit[1]) : ''
 }

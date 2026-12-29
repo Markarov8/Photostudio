@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 // Streams only invalidate a tab's view. Every fetch of actual data still
 // passes through normal session and role checks, including on reconnect.
 export function createEvents(db) {
@@ -5,6 +7,8 @@ export function createEvents(db) {
   const valid = db.prepare('SELECT 1 FROM sessions WHERE id=? AND expires>?')
   const refresh = 'event: refresh\ndata: 1\n\n'
   let timer
+  // Invalidated even if no EventSource is attached, also changes across restarts.
+  let revision = randomUUID()
 
   function remove(res) {
     streams.delete(res)
@@ -15,6 +19,7 @@ export function createEvents(db) {
   }
 
   function publish(changed) {
+    if (changed) revision = randomUUID()
     const now = Date.now()
     for (const [res, sessionId] of streams) {
       const revoked = !valid.get(sessionId, now)
@@ -58,5 +63,5 @@ export function createEvents(db) {
       res.end()
     }
   }
-  return { subscribe, onWrite, disconnect, notify: () => publish(true) }
+  return { revision: () => revision, subscribe, onWrite, disconnect, notify: () => publish(true) }
 }

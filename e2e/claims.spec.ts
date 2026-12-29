@@ -163,7 +163,8 @@ test('dual-role staff choose a role, a second photographer joins and only the fi
 
   await switchTo(page, team.maria)
   await open()
-  await expect(video.getByRole('button')).toHaveCount(0)
+  await expect(video).toContainText('Нужна другая специальность')
+  await expect(video.getByRole('button',{name:'Взять съёмку'})).toBeVisible()
   await photo.getByRole('button', { name: 'Присоединиться' }).click()
   await expect(photo.locator('span.grow').filter({ hasText: team.dan.name })).toHaveCount(1)
   await expect(photo.locator('span.grow').filter({ hasText: team.maria.name })).toHaveCount(1)
@@ -173,7 +174,7 @@ test('dual-role staff choose a role, a second photographer joins and only the fi
   await switchTo(page, team.ilya)
   await open()
   await expect(photo.locator('span.grow').filter({ hasText: team.maria.name })).toHaveCount(1)
-  await expect(photo.getByRole('button', { name: 'Присоединиться' })).toHaveCount(0)
+  await expect(photo.getByRole('button', { name: 'Присоединиться' })).toBeVisible()
   await expect(photo.getByRole('button', { name: 'Снять' })).toHaveCount(2)
   await close()
 
@@ -182,7 +183,7 @@ test('dual-role staff choose a role, a second photographer joins and only the fi
   await expect(card).toContainText(team.alex.name.split(' ')[0])
   await open()
   await expect(video.locator('span.grow').filter({ hasText: team.alex.name })).toHaveCount(1)
-  await expect(panel.locator('.stage')).toHaveText('В работе')
+  await expect(panel.locator('.stage')).toHaveText('Запланировано')
   await close()
 
   await switchTo(page, team.dan)
@@ -190,7 +191,7 @@ test('dual-role staff choose a role, a second photographer joins and only the fi
   await photo.getByRole('button', { name: 'Отказаться' }).click()
   await expect(photo.locator('span.grow').filter({ hasText: team.dan.name })).toHaveCount(0)
   await expect(photo.locator('span.grow').filter({ hasText: team.maria.name })).toHaveCount(1)
-  await expect(panel.locator('.stage')).toHaveText('В работе')
+  await expect(panel.locator('.stage')).toHaveText('Запланировано')
   await close()
 
   await switchTo(page, team.maria)
@@ -198,7 +199,7 @@ test('dual-role staff choose a role, a second photographer joins and only the fi
   await photo.getByRole('button', { name: 'Отказаться' }).click()
   await expect(photo).toContainText('Не назначен')
   await expect(video.locator('span.grow').filter({ hasText: team.alex.name })).toHaveCount(1)
-  await expect(panel.locator('.stage')).toHaveText('В работе')
+  await expect(panel.locator('.stage')).toHaveText('Нужен сотрудник')
   await close()
   await expect(card).toContainText('Нужен фотограф')
 

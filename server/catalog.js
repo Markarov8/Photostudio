@@ -1,15 +1,6 @@
-import { z } from 'zod'
+import { category, details, identifier, labels } from '../shared/catalog.js'
 import { asDirector } from './users.js'
 import { fail } from './security.js'
-
-const details = z.strictObject({
-  name: z.string().trim().min(1).max(60),
-  color: z.string().regex(/^#[0-9a-f]{6}$/i)
-})
-const identifier = z.uuid().toLowerCase()
-const category = details.extend({ id: identifier })
-const label = z.string().trim().max(50)
-const labels = z.strictObject({ director: label, photo: label, video: label })
 
 // Changing a translated display name must never change a permission. The
 // boolean capabilities in users remain authoritative for all role checks.

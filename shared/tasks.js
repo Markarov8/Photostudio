@@ -10,7 +10,7 @@ export const fields = z.strictObject({
   date: day,
   time: clock,
   endDate: day.optional(),
-  endTime: clock.optional(),
+  endTime: clock.optional(), // Legacy queued requests only. Moved to notes by normalize().
   location: z.string().trim().max(300),
   customer: z.string().trim().max(150),
   contact: z.string().trim().max(300),
@@ -22,6 +22,7 @@ const archive = z.string().trim().max(2000)
 const editable = fields.extend({
   // Keep the original receipt fingerprint for previously queued requests.
   // The retired field is never persisted on new writes or sent to clients.
+  shortTitle: z.string().trim().max(180).optional(),
   kind: z.enum(['report', 'documents']).optional(),
   archive: archive.optional(),
   archives: z.array(archive).transform(values => values.filter(Boolean)).optional(),
@@ -53,21 +54,25 @@ export const request = z.strictObject({
     .refine(timestamp => Date.parse(timestamp) <= Date.now() + 5 * 60000).optional()
 })
 
-export function normalize({ kind, cover, archive, archives, ...data }) {
+export function normalize({ kind, cover, archive, archives, endTime, ...data }) {
+  // Retain a manually entered time from an old installation without rewriting
+  // its source description, or duplicating a range already in the letter.
+  if (endTime && !data.notes?.includes(endTime)) {
+    data.notes = [data.notes, 'Окончание в ' + endTime].filter(Boolean).join('\n')
+  }
   // Read earlier single-link rows and receipts without modifying their history.
   if (data.status === 'processing') data.status = 'open'
   if (data.cancelledFrom === 'processing') delete data.cancelledFrom
   if (data.date && data.date === data.endDate) data.endDate = ''
   const links = archives ?? (archive ? [archive] : [])
   return {
-    endDate: '', endTime: '', classId: '', globalPin: false, ...data,
+    endDate: '', classId: '', globalPin: false, ...data,
     archives: links, archive: links[0] || ''
   }
 }
 
-export function validateRange({ date, time, endDate, endTime }) {
+export function validateRange({ date, endDate }) {
   if (date && endDate && endDate < date) fail(400, 'invalid')
-  if ((!endDate || date === endDate) && time && endTime && endTime < time) fail(400, 'invalid')
 }
 
 export function applyEdits(before, { comment, ...edits }, users, actor) {

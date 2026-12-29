@@ -1,8 +1,7 @@
 import { defineConfig } from '@playwright/test'
-import { existsSync, mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-const baseURL = 'http://127.0.0.1:3911'
+import { existsSync } from 'node:fs'
+const port = process.env.STUDIO_TEST_PORT || '3911'
+const baseURL = 'http://127.0.0.1:' + port
 export default defineConfig({
   testDir: 'e2e',
   workers: 1,
@@ -11,12 +10,10 @@ export default defineConfig({
     baseURL,
     trace: 'retain-on-failure',
     launchOptions: {
-      executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
+      ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM }
+        : existsSync('/usr/bin/chromium') ? { executablePath: '/usr/bin/chromium' }
+        : process.platform === 'win32' ? { channel: 'chromium' } : {}),
     },
   },
-  webServer: {
-    command: 'node server/demo.js',
-    env: { PORT: '3911', HOST: '127.0.0.1', DATA_DIR: mkdtempSync(join(tmpdir(), 'kadr-e2e-')) },
-    url: baseURL + '/api/state',
-  },
+  globalSetup: './e2e/launch.js',
 })

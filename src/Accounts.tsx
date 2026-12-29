@@ -6,17 +6,14 @@ import {
   UserPlus,
   Pencil,
   LogOut,
-  Sun,
-  Moon,
-  Monitor,
-  MonitorSmartphone,
   ArrowUpRight,
   Copy,
   ChevronRight,
   Settings,
 } from 'lucide-react'
-import { NotificationSettings, noticeLabel } from './ReminderSettings'
-import { api, pages, names, roles, useStudio, titleOf, mine, type Preferences, type User } from './model'
+import { SettingsContent } from './Appearance'
+import { noticeLabel } from './ReminderSettings'
+import { api, names, roles, useStudio, titleOf, mine, type User } from './model'
 import { Avatar, Dialog, Save, Empty, IconButton } from './ui'
 
 export function Team({ search }: { search: string }) {
@@ -44,7 +41,7 @@ export function Team({ search }: { search: string }) {
               {u.active ? (
                 <span>
                   {t('В работе', 'Active shoots')} ·{' '}
-                  {data.tasks.filter((a) => mine(a, u) && ['open', 'processing'].includes(a.status)).length}
+                  {data.tasks.filter((a) => mine(a, u) && a.status === 'open').length}
                 </span>
               ) : (
                 <strong>{t('Отключён', 'Inactive')}</strong>
@@ -89,7 +86,7 @@ export function Member({ user }: { user?: User }) {
               () =>
                 api(
                   user ? 'users/' + user.id : 'users',
-                  user ? { ...fields, active, ...(password ? { password } : {}) } : { ...fields, password },
+                  data.hosted ? { ...fields, active } : user ? { ...fields, active, ...(password ? { password } : {}) } : { ...fields, password },
                 ),
               t('Сохранено', 'Saved'),
             )
@@ -120,7 +117,7 @@ export function Member({ user }: { user?: User }) {
             'At least 3 characters. Latin letters, digits and . _ @ -',
           )}
         </small>
-        {!fixed && !self && (
+        {!fixed && !self && !data.hosted && (
           <label>
             {user ? t('Новый пароль (необязательно)', 'New password (optional)') : t('Пароль', 'Password')}
             <input
@@ -204,6 +201,7 @@ export function Profile() {
           {names(t).settings}
           <ChevronRight />
         </button>
+        {data.hosted ? <p>{t('Личное пространство ChatGPT Sites. Профили команды используются для планирования и не открывают доступ к сайту.', 'Your private ChatGPT Site. Team profiles support planning without granting access to the site.')}</p> : <>
         <details>
           <summary>{t('Сменить пароль', 'Change password')}</summary>
           <form
@@ -256,7 +254,7 @@ export function Profile() {
         <button className="danger" disabled={busy} onClick={() => run(() => api('logout', {}))}>
           <LogOut />
           {t('Выйти на этом устройстве', 'Sign out on this device')}
-        </button>
+        </button></>}
       </div>
     </Dialog>
   )
@@ -302,57 +300,8 @@ export function RoleEditor() {
   )
 }
 export function SettingsPanel() {
-  const { t, theme, setTheme, data, busy, run, open } = useStudio(),
-    p = data.preferences
-  const save = (part: Partial<Preferences>) => run(() => api('preferences', part))
-  return (
-    <Dialog title={names(t).settings}>
-      <div className="stack settings">
-        <h4>{t('Тема на устройстве', 'Device theme')}</h4>
-        <div className="toggle">
-          {(['light', 'dark', 'auto'] as const).map((value, i) => {
-            const Icon = [Sun, Moon, Monitor][i]
-            return (
-              <button key={value} className={theme === value ? 'on' : ''} onClick={() => setTheme(value)}>
-                <Icon />
-                {[t('Светлая', 'Light'), t('Тёмная', 'Dark'), t('Авто', 'Auto')][i]}
-              </button>
-            )
-          })}
-        </div>
-        <label>
-          {t('Язык', 'Language')}
-          <select
-            value={p.language}
-            disabled={busy}
-            onChange={(e) => save({ language: e.target.value as Preferences['language'] })}
-          >
-            <option value="ru">Русский</option>
-            <option value="en">English</option>
-          </select>
-        </label>
-        <label>
-          {t('Главная вкладка', 'Home tab')}
-          <select
-            value={p.home}
-            disabled={busy}
-            onChange={(e) => save({ home: e.target.value as Preferences['home'] })}
-          >
-            {(p.order || pages).map((page) => (
-              <option key={page} value={page}>
-                {names(t)[page]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <NotificationSettings />
-        <button className="outline" onClick={() => open('preview')}>
-          <MonitorSmartphone />
-          {names(t).preview}
-        </button>
-      </div>
-    </Dialog>
-  )
+  const { t } = useStudio()
+  return <Dialog wide title={names(t).settings}><SettingsContent /></Dialog>
 }
 export function Alerts() {
   const { data, t, l, run, open, busy } = useStudio()
@@ -399,7 +348,7 @@ export function Alerts() {
                 <strong>{noticeLabel(n.kind, t)}</strong>
                 <p>{titleOf(a, t)}</p>
                 <small>
-                  {new Date(n.createdAt).toLocaleString(l, { dateStyle: 'medium', timeStyle: 'short' })}
+                  {new Date(n.createdAt).toLocaleString(l === 'ru' ? 'ru-RU' : 'en-GB', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' })}
                 </small>
               </div>
             </button>
@@ -421,8 +370,8 @@ export function RequestLink() {
           <>
             <p>
               {t(
-                'Передайте ссылку заказчику. Вход не требуется. Расписание и данные других заявок ему недоступны.',
-                'Share this link with a client. No login is needed. The schedule and other requests stay private.',
+                data.hosted ? 'В личной версии открыть форму можете только вы.' : 'Передайте ссылку заказчику. Вход не требуется. Расписание и данные других заявок ему недоступны.',
+                data.hosted ? 'Only you can open this form in the private Site.' : 'Share this link with a client. No login is needed. The schedule and other requests stay private.',
               )}
             </p>
             <input value={url} readOnly aria-label={t('Ссылка', 'URL')} onFocus={(e) => e.target.select()} />

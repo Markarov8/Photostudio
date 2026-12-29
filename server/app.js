@@ -58,7 +58,7 @@ function webApp(origin, demo) {
 function serveAssets(app) {
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }))
   app.use(express.static(dist, { index: false, redirect: false }))
-  app.get('/{*path}', (_req, res) => res.sendFile(join(dist, 'index.html')))
+  app.get('/{*path}', (_req, res) => res.sendFile('index.html', { root: dist }))
   app.use((error, _req, res, next) => {
     if (res.headersSent) return next(error)
     if (error instanceof ZodError) return res.status(400).json({ error: 'invalid' })
@@ -125,8 +125,12 @@ export async function createApp({
   app.get('/api/state', (req, res) => {
     const base = { me: req.user || null, studioId: sync.studioId, timeZone: timeZone(), demo, allowRequests: config().allowRequests }
     if (!req.user) return res.json(base)
+    // Authenticate before checking freshness. Never accept another session's
+    // cache validator, even for the same staff member.
+    const revision = digest(events.revision() + ':' + req.sessionId)
+    if (req.get('X-Studio-Revision') === revision) return res.status(204).end()
     res.json({
-      ...base, sessionExpiresAt: req.sessionExpiresAt, users: accounts.allUsers(), tasks: tasks.allTasks(),
+      ...base, revision, sessionExpiresAt: req.sessionExpiresAt, users: accounts.allUsers(), tasks: tasks.allTasks(),
       ...catalog.state(), ...notifications.state(req.user, req.sessionId)
     })
   })

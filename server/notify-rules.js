@@ -34,7 +34,7 @@ export function changeKind(before, task, user, pinned) {
   }
   if (user.director && covered(task) && !covered(before)) return 'covered'
   const audience = watched || canCover(task, user)
-  if (audience && ['date', 'time', 'endDate', 'endTime'].some(key => task[key] !== before[key])) return 'rescheduled'
+  if (audience && ['date', 'time', 'endDate'].some(key => task[key] !== before[key])) return 'rescheduled'
   if (watched && (task.comments?.length ?? 0) > (before.comments?.length ?? 0)) return 'comment'
   if (watched && roles.some(role => teamChanged(before, task, role))) return 'claimed'
   const details = ['title', 'location', 'photo', 'video', 'status', 'classId', 'clarified', 'globalPin']

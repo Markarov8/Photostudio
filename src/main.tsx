@@ -1,24 +1,19 @@
-import { useEffect, useState, useRef, useCallback, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, useRef, useCallback, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
 import {
-  Settings,
   Plus,
   Bell,
   Search,
   ArrowUpRight,
   ChevronsUpDown,
   X,
-  SquarePen,
   Menu,
   Send,
   Check,
   Pin,
-  MonitorSmartphone,
-  ArrowLeft,
 } from 'lucide-react'
-import '@fontsource-variable/inter'
-import '@fontsource-variable/manrope'
+import './fonts.css'
 import './style.css'
 import {
   api,
@@ -28,7 +23,6 @@ import {
   pinnedFor,
   roles,
   useStudio,
-  todayAt,
   titleOf,
   type Page,
   type State,
@@ -50,55 +44,10 @@ import { noticeLabel } from './ReminderSettings'
 import './studio.css'
 import { System } from './System'
 
-function Preview() {
-  const { close, t } = useStudio()
-  const [width, w] = useState(390),
-    [height, h] = useState(844)
-  const [size, resize] = useState([innerWidth, innerHeight])
-  useEffect(() => {
-    const update = () => resize([innerWidth, innerHeight])
-    window.addEventListener('resize', update)
-    return () => window.removeEventListener('resize', update)
-  }, [])
-  const scale = Math.min(1, (size[0] - 24) / width, (size[1] - (size[0] > 760 ? 110 : 205)) / height)
-  return (
-    <div className="preview">
-      <div className="row wrap">
-        <button onClick={close}>
-          <ArrowLeft />
-          {t('Назад', 'Back')}
-        </button>
-        <label>
-          {t('Ширина', 'Width')} · {width}px
-          <input type="range" min={320} max={1920} step={1} value={width} onChange={(e) => w(+e.target.value)} />
-        </label>
-        <label>
-          {t('Высота', 'Height')} · {height}px
-          <input type="range" min={320} max={1200} value={height} onChange={(e) => h(+e.target.value)} />
-        </label>
-        <button
-          className="outline"
-          onClick={() => {
-            w(height)
-            h(Math.min(1200, width))
-          }}
-        >
-          <MonitorSmartphone />
-          {t('Повернуть', 'Rotate')}
-        </button>
-      </div>
-      <div style={{ width: width * scale, height: height * scale }}>
-        <iframe
-          width={width}
-          height={height}
-          title={names(t).preview}
-          src="/?preview=1"
-          style={{ transform: 'scale(' + scale + ')', transformOrigin: 'top left' }}
-        />
-      </div>
-    </div>
-  )
-}
+import { Workspace, Links } from './Workspace'
+import { HelpStrip } from './Appearance'
+import { activeStage, collisions, studioMinute } from '../shared/schedule.js'
+import './finish.css'
 
 function Standalone({ request, language }: { request: boolean; language: () => void }) {
   const { t, l, data, run, busy } = useStudio()
@@ -211,9 +160,11 @@ function Standalone({ request, language }: { request: boolean; language: () => v
 }
 
 function Studio({ view }: { view?: View }) {
-  const { data, t, l, today, open } = useStudio()
+  const { data, t, l, today, open, close } = useStudio()
   const [page, setPage] = useState<Page>(data.preferences.home || 'board'),
     [drawer, toggle] = useState(false)
+  const [draftTime, setTime] = useState('')
+  useEffect(() => { if (view?.panel !== 'create') setTime('') }, [view?.panel])
   const [month, setMonth] = useState(today),
     [date, setDate] = useState('')
   const [filter, update] = useState(initial),
@@ -276,6 +227,8 @@ function Studio({ view }: { view?: View }) {
     return () => window.removeEventListener('keydown', key)
   }, [view, open])
   return (
+    <Workspace jump={day => { close(); go('calendar'); selectDate(day) }}
+      create={(day, time) => { selectDate(day); setTime(time || ''); open('create') }}>
     <div className="shell">
       {drawer && <div className="shade" onClick={() => toggle(false)} />}
       <aside className={drawer ? 'shown' : ''}>
@@ -288,7 +241,7 @@ function Studio({ view }: { view?: View }) {
         <Tabs page={page} go={go} />
         <div className="mini">
           <MiniCalendar
-            tasks={data.tasks.filter((a) => a.status === 'open')}
+            tasks={data.tasks}
             month={month}
             setMonth={setMonth}
             value={date}
@@ -298,28 +251,12 @@ function Studio({ view }: { view?: View }) {
             }}
           />
         </div>
-        <div className="lower">
-          {window.top === window && (
-            <button className="sizeLink" onClick={() => sideOpen('preview')}>
-              <MonitorSmartphone />
-              {labels.preview}
-            </button>
-          )}
-          <button onClick={() => sideOpen('requestLink')}>
-            <SquarePen />
-            {labels.requestLink}
-            <ArrowUpRight />
-          </button>
-          <button onClick={() => sideOpen('settings')}>
-            <Settings />
-            {labels.settings}
-          </button>
-        </div>
+        <Links settings={() => sideOpen('settings')}/>
         <button className="person" onClick={() => sideOpen('profile')} aria-label={labels.profile}>
           <Avatar user={data.me} size={38} />
           <div>
             <strong>{data.me.name}</strong>
-            <small>{roles(data.me, t, data.roleNames)}</small>
+            <small>{data.hosted && data.me.name === 'Директор' ? t('Личный сайт','Private Site') : roles(data.me, t, data.roleNames)}</small>
           </div>
           <ChevronsUpDown />
         </button>
@@ -385,10 +322,11 @@ function Studio({ view }: { view?: View }) {
           </button>
         </header>
         <SyncBar />
+        <HelpStrip page={page}/>
         {!!pinned.length && (
           <div className="pins">
             {pinned.map((a) => (
-              <button key={a.id} onClick={() => open('details', a.id)}>
+              <button key={a.id} data-task-id={a.id} onClick={() => open('details', a.id)}>
                 <Pin />
                 {titleOf(a, t)}
               </button>
@@ -399,19 +337,19 @@ function Studio({ view }: { view?: View }) {
       </main>
       <div key={panel === 'edit' ? panel : String(panel) + String(view?.id)} className="portal">
         {panel === 'sync' && <Queue />}
-        {panel === 'create' && <Editor date={date} />}
+        {(panel === 'create' || panel === 'fromText') && <Editor date={date} time={draftTime} fromText={panel === 'fromText'} />}
         {panel === 'edit' && task && <Editor task={task} date={date} />}
         {panel === 'details' && task && <Details a={task} />}
         {panel === 'roles' && <RoleEditor />}
         {panel === 'dates' && <DateDialog {...tools} />}
         {panel === 'profile' && <Profile />}
         {panel === 'settings' && <SettingsPanel />}
-        {panel === 'preview' && <Preview />}
         {panel === 'notifications' && <Alerts />}
         {panel === 'requestLink' && <RequestLink />}
         {panel === 'member' && <Member user={data.users.find((u) => u.id === view?.id)} />}
       </div>
     </div>
+    </Workspace>
   )
 }
 
@@ -493,7 +431,10 @@ function App() {
       const aliases = latest.sync?.aliases
       if (aliases) setView((v) => (v?.id && aliases[v.id] ? { ...v, id: aliases[v.id] } : v))
       fail(false)
-      setData(latest)
+      document.documentElement.dataset.hosted = latest.hosted ? 'true' : ''
+      setData(prev => prev?.revision && prev.revision === latest.revision &&
+        !prev.sync?.items.length && !latest.sync?.items.length &&
+        prev.sync?.offline === latest.sync?.offline ? prev : latest)
     } catch (error) {
       if (s !== seq.current) return
       if (error instanceof Error && error.message === 'expired') setData(undefined)
@@ -502,13 +443,14 @@ function App() {
   }, [open])
   useEffect(() => {
     // Keep an infrequent reconciliation even when the stream is healthy.
-    if (!data?.me || isRequest || !window.EventSource) return
+    if (!data?.me || data.hosted || isRequest || !window.EventSource) return
     const stream = new EventSource('/api/events')
     let timer: number
     const changed = () => {
       window.clearTimeout(timer)
+      const before = seq.current
       timer = window.setTimeout(() => {
-        if (!locked.current && !document.hidden) refresh()
+        if (before === seq.current && !locked.current && !document.hidden) refresh()
       }, 80)
     }
     stream.addEventListener('refresh', changed)
@@ -524,7 +466,7 @@ function App() {
       connected.current = false
       clearTimeout(timer)
     }
-  }, [data?.me?.id, refresh])
+  }, [data?.me?.id, data?.hosted, refresh])
   const run: Helpers['run'] = async (action, msg) => {
     if (locked.current) return false
     locked.current = true
@@ -546,12 +488,17 @@ function App() {
   }
   useEffect(() => {
     refresh()
+    let pending = 0
     const poll = () => {
-      if (!document.hidden && !locked.current) refresh()
+      clearTimeout(pending)
+      if (!document.hidden && !locked.current) pending = window.setTimeout(() => {
+        if (!document.hidden && !locked.current) refresh()
+      }, 50)
     }
     let ticks = 0
     const timer = setInterval(() => {
-      if (!connected.current || ++ticks % 6 === 0) poll()
+      const every = isRequest || !account.current || connected.current ? 6 : document.documentElement.dataset.hosted ? 3 : 1
+      if (++ticks % every === 0) poll()
     }, 5000)
     const receive = (e: MessageEvent) => {
       if (e.data?.type === 'kadr-synced') poll()
@@ -565,6 +512,7 @@ function App() {
       navigator.serviceWorker.register('/sw.js').catch(() => {})
     return () => {
       clearInterval(timer)
+      clearTimeout(pending)
       navigator.serviceWorker?.removeEventListener('message', receive)
       window.removeEventListener('focus', poll)
       window.removeEventListener('online', poll)
@@ -572,6 +520,20 @@ function App() {
       document.removeEventListener('visibilitychange', poll)
     }
   }, [refresh])
+  const [clock, updateClock] = useState(Date.now)
+  useEffect(() => {
+    const timeout = setTimeout(() => updateClock(Date.now()), 60005 - Date.now() % 60000)
+    const wake = () => updateClock(Date.now())
+    document.addEventListener('visibilitychange', wake)
+    return () => { clearTimeout(timeout); document.removeEventListener('visibilitychange', wake) }
+  }, [clock])
+  const currentMinute = studioMinute(data?.timeZone || 'Europe/Moscow', clock)
+  const visible = useMemo(() => (data?.tasks || []).filter(a => !a.deleted), [data?.tasks])
+  const visibleIds = useMemo(() => new Set(visible.map(a => a.id)), [visible])
+  const conflicts = useMemo(() => collisions(visible), [visible])
+  const tasks = useMemo(() => visible.map(task => ({
+    ...task, boardStage: activeStage(task, currentMinute)
+  })), [visible, currentMinute])
   if (!data)
     return (
       <div className="standalone">
@@ -580,7 +542,9 @@ function App() {
       </div>
     )
   const value = {
-    data,
+    conflicts,
+    data: { ...data, tasks, pins: data.pins?.filter(id => visibleIds.has(id)),
+      notifications: data.notifications?.filter(n => visibleIds.has(n.taskId)) },
     l,
     t,
     theme,
@@ -589,7 +553,7 @@ function App() {
     busy,
     run,
     refresh,
-    today: todayAt(data.timeZone),
+    today: currentMinute.slice(0,10),
     open,
     close,
   }
@@ -597,13 +561,13 @@ function App() {
     <Context.Provider value={value}>
       {isRequest || !data.me ? (
         <Standalone request={isRequest} language={() => setLanguage(l === 'ru' ? 'en' : 'ru')} />
-      ) : isSystem ? (
+      ) : isSystem && !data.hosted ? (
         <System key={data.me.id} />
       ) : (
         <Studio key={data.me.id} view={view} />
       )}
       {isRequest && view?.panel === 'sync' && <Queue request />}
-      {alert && !view && data.me && (
+      {alert && !view && data.me && visibleIds.has(alert.taskId) && (
         <div className="liveAlert" aria-live="polite">
           <button
             onClick={() => {

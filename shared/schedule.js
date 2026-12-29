@@ -1,3 +1,5 @@
+import { finishInNotes } from './parse-calendar.js'
+
 // Compare wall-clock minutes in the studio's zone, not the viewer's time zone.
 export function studioMinute(zone, now = Date.now()) {
   const values = Object.fromEntries(new Intl.DateTimeFormat('sv-SE', {
@@ -16,8 +18,12 @@ function slot(task) {
   if (!task.date || !task.time) return null
   const start = Date.parse(task.date + 'T' + task.time + 'Z') / 60000
   const last = task.endDate || task.date
-  const until = task.endTime || (last === task.date ? task.time : '23:59')
-  return { start, end: Date.parse(last + 'T' + until + 'Z') / 60000 }
+  const until = finishInNotes(task.notes, task.time)
+  const known = !!until || last !== task.date
+  const stop = until || (last === task.date ? task.time : '23:59')
+  let end = Date.parse(last + 'T' + stop + 'Z') / 60000
+  if (end < start) end += 1440
+  return { start, end, known }
 }
 export function collisions(tasks) {
   const byPerson = new Map()
@@ -31,9 +37,9 @@ export function collisions(tasks) {
     }
   }
   const conflicts = new Map()
-  function record(id, person, other, gap) {
+  function record(id, person, other, gap, uncertain) {
     if (!conflicts.has(id)) conflicts.set(id, [])
-    conflicts.get(id).push({ person, other, gap })
+    conflicts.get(id).push({ person, other, gap, uncertain })
   }
   for (const [person, entries] of byPerson) {
     entries.sort((a, b) => a.start - b.start)
@@ -43,8 +49,8 @@ export function collisions(tasks) {
         const next = entries[j]
         const gap = next.start === current.start ? -1 : next.start - current.end
         if (gap >= 30) break
-        record(current.task.id, person, next.task.id, gap)
-        record(next.task.id, person, current.task.id, gap)
+        record(current.task.id, person, next.task.id, gap, !current.known && next.start !== current.start)
+        record(next.task.id, person, current.task.id, gap, !current.known && next.start !== current.start)
       }
     }
   }

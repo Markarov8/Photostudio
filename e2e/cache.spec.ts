@@ -35,9 +35,8 @@ test('install precaches the complete public shell and reloads staff and intake r
     '/mark.svg',
     '/icon-192.png',
     '/icon-512.png',
-    '/people.webp',
-    '/covers.webp',
   ]
+  expect(installed.paths.some(path => path.endsWith('.webp'))).toBe(false)
   expect(installed.scripts).toEqual(
     expect.arrayContaining([expect.stringMatching(/\.js$/), expect.stringMatching(/\.css$/)]),
   )
@@ -60,7 +59,7 @@ test('install precaches the complete public shell and reloads staff and intake r
   expect(online).toEqual([true, true])
 
   await context.setOffline(true)
-  for (const path of ['/', '/request', '/system', '/?task=1', '/?preview=1']) {
+  for (const path of ['/', '/request', '/system', '/?task=1']) {
     const navigation = path === '/' ? await page.reload() : await page.goto(path)
     expect(navigation?.fromServiceWorker()).toBe(true)
     expect(navigation?.ok()).toBe(true)

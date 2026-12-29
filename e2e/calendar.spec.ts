@@ -11,7 +11,7 @@ async function create(
   date: string,
   time: string,
   endDate: string,
-  endTime: string,
+  notes: string,
 ): Promise<Task> {
   const response = await client.post('/api/tasks', {
     data: {
@@ -19,13 +19,12 @@ async function create(
       location: 'Павильон',
       customer: 'Иван',
       contact: 'test@example.com',
-      notes: '',
+      notes,
       photo: true,
       video: false,
       date,
       time,
       endDate,
-      endTime,
     },
   })
   expect(response.ok()).toBe(true)
@@ -36,7 +35,7 @@ async function schedule(client: APIRequestContext, id: number) {
   expect(response.ok()).toBe(true)
   const state: State = await response.json()
   const a = state.tasks.find((a) => a.id === id)!
-  return [a.date, a.time, a.endDate, a.endTime]
+  return [a.date, a.time, a.endDate, a.notes]
 }
 async function open(page: Page, date: string) {
   await page.goto('/')
@@ -44,7 +43,7 @@ async function open(page: Page, date: string) {
   await btn(page.locator('nav'), 'Календарь').click()
   await page.locator('.dateButton').click()
   const dialog = page.getByRole('dialog')
-  await dialog.locator('input[type=date]').fill(date)
+  await dialog.locator('input.dmyDate').fill(date.split('-').reverse().join('.'))
   await btn(dialog, 'Готово').click()
   await expect(cell(page, date).locator('.calDate')).toHaveAttribute('aria-pressed', 'true')
 }
@@ -60,7 +59,7 @@ test('the sidebar wheel moves one visible week in either direction and its dates
       document
         .elementFromPoint(el.getBoundingClientRect().x + 14, el.getBoundingClientRect().y + 14)
         ?.closest('button')
-        ?.getAttribute('aria-label'),
+        ?.getAttribute('data-calendar-day'),
     )
   await expect(grid).toBeVisible()
   await expect.poll(first).toMatch(/^\d{4}-\d\d-\d\d$/)
@@ -71,9 +70,9 @@ test('the sidebar wheel moves one visible week in either direction and its dates
   await expect.poll(first).toBe(after)
   await page.mouse.wheel(0, -120)
   await expect.poll(first).toBe(before)
-  await btn(grid, before).click()
+  await btn(grid, before.split('-').reverse().join('.')).click()
   await expect(page.locator('.dateButton')).toHaveClass(/active/)
-  await expect(btn(grid, before)).toHaveAttribute('aria-pressed', 'true')
+  await expect(btn(grid, before.split('-').reverse().join('.'))).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('dragging a continued month bar preserves the grabbed day, duration, and all dates in the agenda', async ({
@@ -120,6 +119,7 @@ test('week drag changes day and time, works offline and reaches another session 
   await expect(bar).toHaveClass(/timed/)
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
   await context.setOffline(true)
+  await expect(page.locator('.syncBar')).toContainText('Нет связи')
   const from = (await bar.boundingBox())!
   const day = page.locator('[data-timed][data-calendar-day="2034-05-17"]')
   const to = (await day.boundingBox())!
@@ -128,12 +128,12 @@ test('week drag changes day and time, works offline and reaches another session 
   await page.mouse.move(to.x + 20, from.y + 12 + to.height * (75 / 1440), { steps: 6 })
   await expect(page.locator('.calDropTime')).toHaveText('10:15')
   await page.mouse.up()
-  await expect(day.locator('.calChip').filter({ hasText: task.title })).toContainText('10:15–11:45')
+  await expect(day.locator('.calChip').filter({ hasText: task.title })).toContainText('10:15')
   expect(await saved()).toEqual(['2034-05-16', '09:00', '', '10:30'])
   await context.setOffline(false)
-  await expect.poll(saved, { timeout: 10000 }).toEqual(['2034-05-17', '10:15', '', '11:45'])
+  await expect.poll(saved, { timeout: 10000 }).toEqual(['2034-05-17', '10:15', '', '10:30'])
   await bar.press('Alt+ArrowDown')
-  await expect.poll(saved).toEqual(['2034-05-17', '10:30', '', '12:00'])
+  await expect.poll(saved).toEqual(['2034-05-17', '10:30', '', '10:30'])
 })
 
 test.describe('phone calendar', () => {

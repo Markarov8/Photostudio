@@ -10,7 +10,8 @@ test('campus venue keeps the full address, person and extension alongside email'
   assert.equal(task.location, 'холл перед Конференц-залом и Конференц-зал РТУ МИРЭА по адресу: г. Москва, пр-т Вернадского, д. 78, стр. 14')
   assert.equal(task.customer, 'Иванова Анна Петровна')
   assert.equal(task.contact, 'user@example.org, 8 (499) 600-80-80 доб. 20521')
-  assert.deepEqual([task.date, task.endDate, task.time, task.endTime], ['2026-12-28', '', '08:00', '21:00'])
+  assert.deepEqual([task.date, task.endDate, task.time, task.endTime], ['2026-12-28', '', '08:00', undefined])
+  assert.match(task.notes, /до 21:00/)
 })
 test('unlabeled venue, lesson and organization, without an invented phone number', () => {
   const task = parse('На полигоне занятия 17.12 с 09:17 фото институт прокуратуры так мед ( ППС и аспиранты)')
