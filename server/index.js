@@ -15,7 +15,7 @@ if (!demo && !origin && !['127.0.0.1', 'localhost', '::1'].includes(host)) {
 const { app, close, disconnect } = await createApp({ demo, origin })
 const server = app.listen(port, host, () => {
   if (demo) console.warn('Demo only. Automatic access enabled. Never use real data.')
-  console.log(`Kadr listening on ${host}:${server.address().port}`)
+  console.log(`Photostudio listening on ${host}:${server.address().port}`)
 })
 
 let closing = false

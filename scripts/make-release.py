@@ -6,7 +6,7 @@ import sys
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-output = Path(sys.argv[1] if len(sys.argv) > 1 else 'Kadr-ready.zip').resolve()
+output = Path(sys.argv[1] if len(sys.argv) > 1 else 'Photostudio-ready.zip').resolve()
 frontends = {'react', 'react-dom', 'scheduler', 'lucide-react',
              '@fontsource-variable/inter', '@fontsource-variable/manrope'}
 lock = json.loads((root / 'package-lock.json').read_text(encoding='utf-8'))
@@ -45,10 +45,10 @@ for path, spec in lock['packages'].items():
 
 with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
     for source in sorted(files):
-        archive.write(source, 'Kadr/' + source.relative_to(root).as_posix())
+        archive.write(source, 'Photostudio/' + source.relative_to(root).as_posix())
     for name in sorted(frontends):
         archive.write(root / 'node_modules' / name / 'LICENSE',
-                      'Kadr/licenses/' + name.replace('/', '-') + '.txt')
+                      'Photostudio/licenses/' + name.replace('/', '-') + '.txt')
 
 with zipfile.ZipFile(output) as archive:
     if archive.testzip() is not None:
