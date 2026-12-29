@@ -1,6 +1,8 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { resolve } from 'node:path'
+import { resolve, join, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { strict as assert } from 'node:assert'
 import { chromium } from '@playwright/test'
@@ -23,10 +25,16 @@ const server = createServer(async (req,res) => {
 server.listen(0,'127.0.0.1')
 await once(server,'listening')
 const url = 'http://127.0.0.1:' + server.address().port
-const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined})
+// A regular isolated profile is necessary for real Chrome's installability
+// check. A new ephemeral BrowserContext is incognito and cannot install apps.
+const profile = mkdtempSync(join(tmpdir(),'studio-site-check-'))
+const context = await chromium.launchPersistentContext(profile, {
+  ...(process.env.CHROMIUM ? { executablePath:process.env.CHROMIUM } : { channel:'chromium' }),
+  viewport:{ width:1440, height:940 },
+})
 const errors = []
 try {
-  const page = await browser.newPage({viewport:{width:1440,height:940}})
+  const page = context.pages()[0] || await context.newPage()
   page.setDefaultTimeout(7500)
   page.on('pageerror', e => errors.push(e.message))
   page.on('response', r => {if(!r.ok()) errors.push(r.status() + ' ' + new URL(r.url()).pathname)})
@@ -85,7 +93,7 @@ try {
   await page.context().setOffline(false)
   await page.reload()
   await card.waitFor()
-  const app = await browser.newPage()
+  const app = await context.browser().newPage()
   await app.goto(url)
   await app.locator('article').filter({hasText:'Занятия'}).waitFor()
   await app.goto(url+'/request')
@@ -94,7 +102,10 @@ try {
   assert.deepEqual(errors,[])
   console.log('Private worker: desktop and phone, parse, create, claim, installability, offline restart, second session and intake passed.')
 } finally {
-  await browser.close()
+  await context.close()
+  if (dirname(profile) === resolve(tmpdir()) && profile.startsWith(join(tmpdir(),'studio-site-check-'))) {
+    rmSync(profile, {recursive:true,force:true,maxRetries:5})
+  }
   server.closeAllConnections()
   server.close()
   db.close()
