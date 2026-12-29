@@ -47,7 +47,7 @@ test('handling real sentences with no field labels', async () => {
   const text = 'Завтра в 15:30 состоится день открытых дверей в главном корпусе, ауд. 101. Нужен фотограф. Мария Иванова, 89123456789'
   assert.deepEqual(await parse(text), {
     title: 'день открытых дверей', date: '2028-01-01', time: '15:30',
-    location: 'главном корпусе, ауд. 101', customer: 'Мария Иванова', contact: '89123456789',
+    location: 'главный корпус, ауд. 101', customer: 'Мария Иванова', contact: '89123456789',
     photo: true, video: false, endDate: '', endTime: '', notes: text
   })
 })

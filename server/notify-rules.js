@@ -1,6 +1,5 @@
 const roles = ['photo', 'video']
-// One person covers a role. A second member can join, gets reminders and
-// keeps that role covered even if the first member leaves.
+// A role is covered as soon as its first team member joins.
 const members = (task, role) => task[role + 'Ids'] ?? (task[role + 'Id'] ? [task[role + 'Id']] : [])
 const available = (task, role) => task.status === 'open' && task[role] && members(task, role).length === 0
 const mine = (task, role, user) => members(task, role).includes(user.id)
@@ -38,7 +37,7 @@ export function changeKind(before, task, user, pinned) {
   if (audience && ['date', 'time', 'endDate', 'endTime'].some(key => task[key] !== before[key])) return 'rescheduled'
   if (watched && (task.comments?.length ?? 0) > (before.comments?.length ?? 0)) return 'comment'
   if (watched && roles.some(role => teamChanged(before, task, role))) return 'claimed'
-  const details = ['title', 'location', 'photo', 'video', 'status', 'classId', 'clarified', 'cover', 'globalPin']
+  const details = ['title', 'location', 'photo', 'video', 'status', 'classId', 'clarified', 'globalPin']
   if (audience && details.some(key => task[key] !== before[key])) return 'changed'
   if (watched && ['contact', 'customer', 'archive', 'notes'].some(key => task[key] !== before[key])) return 'changed'
   if (watched && JSON.stringify(task.archives) !== JSON.stringify(before.archives)) return 'changed'

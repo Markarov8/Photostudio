@@ -61,43 +61,47 @@ test('conflicting claims, staff permissions and complete shoot lifecycle with ar
   let task = await director('tasks', { ...studioTask, video: true, cover: 'lecture', clarified: true })
   const path = 'tasks/' + task.id
   const takePhoto = { role: 'photo', take: true }
-  await v.call(path + '/claim', takePhoto, 403)
+  const cross = await v.call(path + '/claim', takePhoto)
+  assert.deepEqual(cross.photoIds, [v.id])
+  task = await v.call(path + '/claim', { ...takePhoto, take: false })
   task = await p2.call(path, { updatedAt: task.updatedAt, title: 'Вручение дипломов магистрам' })
   assert.equal(task.title, 'Вручение дипломов магистрам')
   const candidates = [p1, p2, dual]
   const claims = await Promise.all(candidates.map(p => p.call(path + '/claim', takePhoto, null)))
-  assert.equal(claims.filter(result => result.error === 'taken').length, 1)
-  const full = claims.find(result => result.photoIds?.length === 2)
+  assert.equal(claims.filter(result => result.error === 'taken').length, 0)
+  const full = claims.find(result => result.photoIds?.length === 3)
   assert.ok(full)
   assert.equal(full.photoId, full.photoIds[0])
-  const [first, second] = full.photoIds.map(id => candidates.find(p => p.id === id))
+  const [first, second] = full.photoIds.filter(id => id !== dual.id).map(id => candidates.find(p => p.id === id))
+  assert.deepEqual((await director('state')).tasks.find(entry => entry.id === task.id).photoIds, full.photoIds)
   assert.notEqual(first.id, second.id)
   await first.call(path + '/claim', takePhoto, 409)
   await second.call(path + '/claim', takePhoto, 409)
   const modified = await second.call(path, { updatedAt: full.updatedAt, location: 'Зал 2' })
   assert.equal(modified.location, 'Зал 2')
-  const [owner, other] = second === dual ? [first, second] : [second, first]
+  await dual.call(path + '/claim', { role: 'photo', take: false })
+  const [owner, other] = [second, first]
   const winner = await other.call(path + '/claim', { role: 'photo', take: false })
   assert.equal(winner.photoId, owner.id)
   assert.deepEqual(winner.photoIds, [owner.id])
   await owner.call(path + '/claim', takePhoto, 409)
   await other.call(path + '/claim', { role: 'photo', take: false }, 403)
   await director(path, { updatedAt: task.updatedAt, archive: '' }, 409)
-  await director(path, { updatedAt: winner.updatedAt, videoId: p1.id }, 400)
-  for (const invalid of [{ photoIds: [p1.id, p1.id] }, { photoIds: [p1.id, p2.id, dual.id] },
-    { photoIds: [p1.id], photoId: p2.id }, { photoIds: [p1.id, v.id] }, { videoIds: [dual.id, 9999] }]) {
+  await owner.call(path, { updatedAt: winner.updatedAt, videoId: other.id }, 400)
+  for (const invalid of [{ photoIds: [p1.id, p1.id] }, { photoIds: [-1] },
+    { photoIds: [p1.id], photoId: p2.id }, { photoIds: [p1.id, 0] }, { videoIds: [dual.id, 9999] }]) {
     await director(path, { updatedAt: winner.updatedAt, ...invalid }, 400)
   }
   const assigned = await v.call(path + '/claim', { role: 'video', take: true })
   const edited = await owner.call(path, { updatedAt: assigned.updatedAt, notes: 'Готовим кадры' })
   assert.equal(edited.clarified, true)
-  assert.equal(edited.cover, 'lecture')
-  const processing = await v.call(path, { updatedAt: edited.updatedAt, status: 'processing' })
-  await v.call(path + '/claim', { role: 'video', take: false }, 409)
+  assert.equal(edited.cover, undefined)
+  await v.call(path, { updatedAt: edited.updatedAt, status: 'processing' }, 400)
   const archive = 'https://example.org/archive?x=5'
-  await owner.call(path, { updatedAt: processing.updatedAt, archives: [42] }, 400)
-  const done = await owner.call(path, { updatedAt: processing.updatedAt, archive, status: 'done' })
+  await owner.call(path, { updatedAt: edited.updatedAt, archives: [42] }, 400)
+  const done = await owner.call(path, { updatedAt: edited.updatedAt, archive, status: 'done' })
   assert.equal(done.archive, archive)
+  await v.call(path + '/claim', { role: 'video', take: false }, 409)
   const stored = (await director('state')).tasks.find(entry => entry.id === task.id)
   assert.equal(stored.status, 'done')
   assert.equal(stored.photoId, owner.id)

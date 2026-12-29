@@ -72,7 +72,7 @@ test('staff can edit, credit, deliver and cancel another person’s incomplete m
   assert.equal(task.endTime, initial.endTime)
   const path = 'tasks/' + task.id
   for (const bad of [
-    { status: 'processing' }, { status: 'done' }, { photoIds: [4] }, { videoIds: [2] },
+    { status: 'processing' }, { status: 'done' }, { photoIds: [99999] }, { videoIds: [2] },
     { endDate: '2030-12-30' }, { endDate: '2030-12-31' }, { endTime: '24:20' }
   ]) await video(path, { ...bad, updatedAt: task.updatedAt }, 400)
 
@@ -84,15 +84,15 @@ test('staff can edit, credit, deliver and cancel another person’s incomplete m
   assert.equal((await photo('state')).tasks.find(entry => entry.id === task.id).globalPin, true)
   await photo(path, { updatedAt: done.updatedAt, photoIds: [] }, 400)
   const changed = await photo(path, {
-    updatedAt: done.updatedAt, photo: false, videoIds: [4], status: 'processing', globalPin: false
+    updatedAt: done.updatedAt, photo: false, videoIds: [4], status: 'open', globalPin: false
   })
   assert.deepEqual(changed.photoIds, [])
   assert.deepEqual(changed.videoIds, [4])
   assert.equal(changed.globalPin, false)
-  assert.equal(changed.status, 'processing')
+  assert.equal(changed.status, 'open')
   const cancelled = await photo(path, { updatedAt: changed.updatedAt, status: 'cancelled' })
   assert.equal(cancelled.status, 'cancelled')
-  assert.equal(cancelled.cancelledFrom, 'processing')
+  assert.equal(cancelled.cancelledFrom, 'busy')
   assert.deepEqual(cancelled.videoIds, [4])
   assert.deepEqual((await director('state')).tasks.find(entry => entry.id === task.id), cancelled)
   const updated = await video(path, { updatedAt: cancelled.updatedAt, title: 'Новое название' })

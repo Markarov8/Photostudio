@@ -23,7 +23,7 @@ test('director plus admin secret required, audit avoids sensitive payloads, sett
   await director('system', { intervalDays: 7, timeZone: 'Asia/Irkutsk' }, 200, headers)
   assert.equal((await director('state')).timeZone, 'Asia/Irkutsk')
   const task = await director('tasks', studioTask)
-  await director('tasks/' + task.id + '/claim', { role: 'photo', take: true }, 403)
+  await director('tasks/' + task.id + '/claim', { role: 'video', take: true }, 403)
   const { name } = await director('system/backup', {}, 200, headers)
   assert.ok(name.endsWith('.sqlite'))
   const status = await director('system', undefined, 200, headers)

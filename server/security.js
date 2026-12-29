@@ -1,13 +1,11 @@
+import { fail } from '../shared/errors.js'
+export { fail }
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 
 const derive = promisify(scrypt)
 const cost = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }
 const dummyHash = 'scrypt-v1:' + '0'.repeat(32) + ':' + '0'.repeat(64)
-
-export function fail(status, code) {
-  throw Object.assign(new Error(code), { status, code })
-}
 
 export const randomToken = () => randomBytes(32).toString('base64url')
 export const digest = token => createHash('sha256').update(token).digest('hex')

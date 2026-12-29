@@ -1,3 +1,4 @@
+import { venueName } from './venue.js'
 import { readCalendar } from './parse-calendar.js'
 import { readContacts } from './parse-contacts.js'
 
@@ -62,15 +63,15 @@ const venue = new RegExp('(?<!\\p{L})(?:(?:в|на|in|at) +)?' + alternatives(
   /ауд(?:итор[ия]\p{L}*)?\.?|каб(?:инет\p{L}*)?\.?/u,
   /(?:главн\p{L}* |учебн\p{L}* |\d{1,2}(?:-м|-й)? )?корпус\p{L}*/u,
   /(?:актов\p{L}* |концертн\p{L}* |конференц[- ]|спортивн\p{L}* )?зал[еа]?/u,
-  /спортзал[еа]?|холл[еа]?|(?:фото)?студи[яию]|библиотек[аеу]|площад[иь]|ул(?:иц[аеу])?\.?|проспект[еа]?/u,
+  /(?:полигон|кампус|стадион)[еа]?|(?:большом|малом) зале|спортзал[еа]?|холл[еа]?|(?:фото)?студи[яию]|библиотек[аеу]|площад[иь]|ул(?:иц[аеу])?\.?|проспект[еа]?/u,
   /галере[яеию]|спортивн\p{L}* комплекс[еа]?|двор(?:ец|це) культуры/u,
   /(?:main |conference |lecture |concert )?(?:hall|room|auditorium|building|library|studio|campus)/
 ) + '(?!\\p{L})', 'iu')
 
 const venueBoundary = new RegExp(alternatives(
   /[\n;!?\uE000]/u,
-  /,(?! *(?:ул\.|д\.|стр\.|каб|ауд|корп|room|зал|этаж|\d))/,
-  / +(?:состоится|пройд[её]т|будет|начн[её]тся|нуж|требу|заказчик|контакт|фото|видео|please|need|we |contact|will |photo|video)/
+  /,(?! *(?:ул(?:ица)?\.?|д(?:ом)?\.?|стр(?:оение)?\.?|пр-т|проспект|пр-д|пер\.|ш\.|наб\.|пл\.|г\.|каб|ауд|корп|room|зал|этаж|\d))/,
+  / +(?:заняти[ея]|лекци[ия]|интервью|состоится|пройд[её]т|будет|начн[её]тся|нуж|требу|заказчик|контакт|фото|видео|please|need|we |contact|will |photo|video)/
 ), 'iu')
 
 function readVenue(text) {
@@ -84,7 +85,7 @@ function readVenue(text) {
 }
 
 const eventName = new RegExp('(?<!\\p{L})' + alternatives(
-  /день открытых дверей|интервью|портреты|фотосесси\p{L}*/u,
+  /заняти[ея]|день открытых дверей|интервью|портреты|фотосесси\p{L}*/u,
   /(?:конференци|форум|собрани|совещани|встреч|выставк|концерт|праздник|турнир|соревновани)\p{L}*/u,
   /(?:открыти|награждени|вручени|лекци|выпуск|спектакл|церемони|семинар|мастер-класс|фестивал|заседани)\p{L}*/u,
   /(?:футбольн\p{L}* )?матч\p{L}*/u,
@@ -140,7 +141,7 @@ export function readRequest(text, now, timeZone) {
   // Treat all text as data. Skipping obvious instruction-like lines is a
   // quality filter only; the fixed output fields and server ACLs enforce safety.
   const source = text.replace(/[\u0000-\u0009\u000b-\u001f\uE000\uE001]/gu, ' ')
-    .replace(/[^\S\n]+/gu, ' ').split(/\n|(?<=[!?;]) +|(?<=[.])(?<!(?<!\p{L})(?:ауд|ул|д|г|пр|каб|корп|тел|раб|моб|сот|гор|доб|вн|внутр|доп|служ|т|стр|ст|room|bldg|mr|mrs|ms|ext|tel)\.) +/iu)
+    .replace(/[^\S\n]+/gu, ' ').split(/\n|(?<=[!?;]) +|(?<=[.])(?<!(?<!\p{L})(?:ауд|ул|д|г|пр|каб|корп|тел|раб|моб|сот|гор|доб|вн|внутр|доп|служ|т|стр|ст|пер|наб|пл|ш|room|bldg|mr|mrs|ms|ext|tel)\.) +/iu)
     .filter(part => !/ignore (?:all |any )?(?:previous|prior)|игнорир\p{L}* .*инструкц|system prompt|системн\p{L}* промпт|[{}]|<script\b|\b(?:drop table|delete from)\b/iu.test(part))
     .join('\n').trim()
 
@@ -163,9 +164,13 @@ export function readRequest(text, now, timeZone) {
   const { named, rest } = readLabels(calendar.rest.replaceAll(quoteMark, () => quotes[index++]))
   const person = readPerson(rest)
   const venue = readVenue(person.rest)
-  const title = named.title || documents?.[0]
+  const department = venue.rest.match(/(?<!\p{L})((?:институт|кафедра|факультет|управление|департамент) [\p{L}.-]+(?: +[\p{L}-]+){0,4}?)(?= +(?:так |для |фото|видео|нуж|треб)| *[,\n;(.\uE000]|$)/iu)?.[1]
+  const capitalize = value => value[0].toUpperCase() + value.slice(1)
+  const lesson = venue.rest.match(/(?<!\p{L})заняти[ея](?!\p{L})/iu)
+  const title = named.title || documents?.[0] || venue.rest.match(quotePattern)?.[0]?.slice(1, -1) ||
+    (lesson && capitalize(readTitle(venue.rest) || lesson[0]))
   const location = named.location || venue.location
-  const customer = named.customer || person.customer
+  const customer = named.customer || person.customer || (department && capitalize(department))
   const suggestionText = title && location && customer ? '' : masked.replaceAll(contactMark, ' ')
 
   function finish(hints = {}) {
@@ -175,7 +180,7 @@ export function readRequest(text, now, timeZone) {
       time: calendar.time,
       endDate: calendar.endDate || '',
       endTime: calendar.endTime || '',
-      location: tidy(location || hints.location),
+      location: venueName(tidy(location || hints.location)),
       customer: tidy(customer || hints.customer, 150),
       contact: tidy(contact) || named.contact || '',
       photo, video,

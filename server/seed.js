@@ -14,15 +14,15 @@ export function seed({createUser,createTask,createClass,today}) {
       photo:true, video:false, notes:'',createdBy:1,...extra})
   }
   shoot('День открытых дверей',0,'14:00','Главный корпус, актовый зал',{
-    classId:events,video:true,cover:'campus',notes:'Общие планы зала, выступления спикеров и общение с абитуриентами.'})
+    classId:events,video:true,notes:'Общие планы зала, выступления спикеров и общение с абитуриентами.'})
   shoot('Интервью с ректором',1,'11:00','',{photo:false,video:true,source:'request',createdBy:null})
   shoot('Портреты преподавателей',3,'12:30','Фотостудия, каб. 204',{classId:portraits})
   shoot('Съёмка на документы',0,'10:00','Фотостудия, каб. 204',{classId:portraits,photoId:maria})
-  shoot('Финал по баскетболу',1,'16:30','Спортивный комплекс',{classId:sport,cover:'sport',photoId:ilya,video:true,videoId:alex})
+  shoot('Финал по баскетболу',1,'16:30','Спортивный комплекс',{classId:sport,photoId:ilya,video:true,videoId:alex})
   shoot('Научная конференция',4,'09:30','Конференц-зал, 3 этаж',{classId:events,photoId:dan,endDate:day(5),endTime:'16:00'})
-  shoot('Студенческая весна',-1,'18:00','Дворец культуры',{classId:events,cover:'stage',photoId:ilya,videoId:dan,video:true,status:'processing'})
-  shoot('Заседание учёного совета',-2,'12:00','Зал заседаний, корп. 1',{photoId:maria,status:'processing'})
-  shoot('Встреча выпускников',-6,'14:00','Главный корпус',{cover:'lecture',status:'done',photoId:dan,video:true,videoId:alex})
-  shoot('Мастер-класс по дизайну',-12,'12:00','Аудитория 216',{cover:'conference',status:'done',photoId:ilya})
-  shoot('Фотосессия для каталога',-18,'10:30','Фотостудия',{cover:'studio',status:'done',photoId:maria})
+  shoot('Студенческая весна',-1,'18:00','Дворец культуры',{classId:events,photoId:ilya,videoId:dan,video:true})
+  shoot('Заседание учёного совета',-2,'12:00','Зал заседаний, корп. 1',{photoId:maria})
+  shoot('Встреча выпускников',-6,'14:00','Главный корпус',{status:'done',photoId:dan,video:true,videoId:alex})
+  shoot('Мастер-класс по дизайну',-12,'12:00','Аудитория 216',{status:'done',photoId:ilya})
+  shoot('Фотосессия для каталога',-18,'10:30','Фотостудия',{status:'done',photoId:maria})
 }

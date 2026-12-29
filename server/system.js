@@ -18,6 +18,15 @@ const settings = z.strictObject({
 })
 
 export function mountSystem(app, { db, backup, audit, rate, config }) {
+  // Separate, narrow permission. No backup keys or model settings are exposed.
+  app.post('/api/intake/settings', asDirector, (req, res) => {
+    const { allowRequests } = z.strictObject({ allowRequests: z.boolean() }).parse(req.body)
+    atomic(db, () => {
+      db.prepare('UPDATE settings SET allowRequests=? WHERE id=1').run(+allowRequests)
+      audit(req.user.id, 'intake', +allowRequests)
+    })
+    res.json({ allowRequests })
+  })
   app.use('/api/system', asDirector, (req, _res, next) => {
     const key = req.get('x-admin-key') || ''
     if (!timingSafeEqual(Buffer.from(digest(key)), Buffer.from(config().adminDigest))) {

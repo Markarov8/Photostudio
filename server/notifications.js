@@ -143,7 +143,7 @@ export function createNotifications({ db, mutation, allUsers, allTasks, timeZone
   }))
   const reminderSchema = z.strictObject({ taskId: identifier, minutes: offsets.nullable() })
   routes.post('/reminders', queued(reminderSchema, (user, { taskId, minutes }) => {
-    if (!db.prepare('SELECT 1 FROM tasks WHERE id=?').get(taskId)) fail(404, 'not_found')
+    if (!db.prepare('SELECT 1 FROM tasks WHERE id=? AND COALESCE(data->>\'deleted\',0)=0').get(taskId)) fail(404, 'not_found')
     if (minutes === null) db.prepare('DELETE FROM taskReminders WHERE userId=? AND taskId=?').run(user, taskId)
     else db.prepare('INSERT OR REPLACE INTO taskReminders VALUES(?,?,?)')
       .run(user, taskId, JSON.stringify(descending(minutes)))
@@ -151,7 +151,7 @@ export function createNotifications({ db, mutation, allUsers, allTasks, timeZone
   }))
   const pinSchema = z.strictObject({ taskId: identifier, pinned: z.boolean() })
   routes.post('/pins', queued(pinSchema, (user, { taskId, pinned }) => {
-    if (!db.prepare('SELECT 1 FROM tasks WHERE id=?').get(taskId)) fail(404, 'not_found')
+    if (!db.prepare('SELECT 1 FROM tasks WHERE id=? AND COALESCE(data->>\'deleted\',0)=0').get(taskId)) fail(404, 'not_found')
     db.prepare(pinned ? 'INSERT OR IGNORE INTO pins VALUES(?,?)' : 'DELETE FROM pins WHERE userId=? AND taskId=?')
       .run(user, taskId)
   }))
@@ -199,6 +199,7 @@ export function createNotifications({ db, mutation, allUsers, allTasks, timeZone
     const now = Date.now()
     for (const user of allUsers()) {
       if (!user.active) continue
+      if (task.deleted) { supersede.run(user.id, task.id); continue }
       const watches = task.globalPin || !!pinned.get(user.id, task.id)
       if (before && (task.status !== 'open' || user.id === actorId || before.date !== task.date || before.time !== task.time ||
           (!user.director && !reminderKind(task, user, watches)))) {

@@ -21,12 +21,26 @@ const tokens = new RegExp(
   '|' + extension.source + ')', 'giu'
 )
 
+// University extensions have five digits. An explicit extension label can
+// also introduce shorter numbers. Do not treat years or room numbers as phones.
+export function expandExtension(raw) {
+  const match = raw.trim().match(/^(?:доб(?:авочный)?|вн(?:утр(?:енний)?)?|доп|ext(?:ension)?|x)\.? *[:№#-]? *(\d{1,6})$|^(\d{5})$/iu)
+  return match ? '8 (499) 600-80-80 доб. ' + (match[1] || match[2]) : raw.trim()
+}
+
 export function readContacts(text, marker) {
   const contacts = new Set()
   const masked = text.replace(tokens, (match, labeled) => {
     const value = labeled ? match.slice(match.indexOf(labeled)) : match
-    contacts.add(value.trim())
+    contacts.add(expandExtension(value))
     return marker
   })
-  return { masked, contact: [...contacts].join(', ') }
+  const cleaned = masked.replace(/(?<![\p{L}\d./:+-])\d{5}(?![\p{L}\d/-])/gu, (value, offset) => {
+    const before = masked.slice(Math.max(0, offset - 30), offset)
+    if (/(?:ауд(?:итория)?|каб(?:инет)?|индекс|корпус|приказ|заявк[аи]|догово[р]|дом|д|стр|№|#)\.?\s*$/iu.test(before)) return value
+    if (!/^(?:\s*[,.;\n!?]|\s*$)/u.test(masked.slice(offset + value.length)) && !/(?:^|[,;\n]|\uE000)\s*$/u.test(before)) return value
+    contacts.add(expandExtension(value))
+    return marker
+  })
+  return { masked: cleaned, contact: [...contacts].join(', ') }
 }

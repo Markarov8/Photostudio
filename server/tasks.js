@@ -1,120 +1,26 @@
-import { z } from 'zod'
 import { fail } from './security.js'
 import { positiveId } from './users.js'
 import { parseRequest } from './parser.js'
 
-const media = ['photo', 'video']
-const required = ['title', 'date', 'time', 'location', 'customer', 'contact']
-const day = z.union([z.literal(''), z.iso.date()])
-const clock = z.union([z.literal(''), z.iso.time({ precision: -1 })])
-const fields = z.strictObject({
-  title: z.string().trim().max(200),
-  date: day,
-  time: clock,
-  endDate: day.optional(),
-  endTime: clock.optional(),
-  location: z.string().trim().max(300),
-  customer: z.string().trim().max(150),
-  contact: z.string().trim().max(300),
-  photo: z.boolean(),
-  video: z.boolean(),
-  notes: z.string().trim().max(5000)
-})
-const archive = z.string().trim().max(2000)
-const editable = fields.extend({
-  // Keep the original receipt fingerprint for previously queued requests.
-  // The retired field is never persisted on new writes or sent to clients.
-  kind: z.enum(['report', 'documents']).optional(),
-  archive: archive.optional(),
-  archives: z.array(archive).transform(values => values.filter(Boolean)).optional(),
-  classId: z.union([z.literal(''), z.uuid().toLowerCase()]).optional(),
-  globalPin: z.boolean().optional(),
-  clarified: z.boolean(),
-  cover: z.enum(['', 'campus', 'stage', 'lecture', 'sport', 'studio', 'conference'])
-})
-const create = editable.extend({
-  clarified: editable.shape.clarified.default(false),
-  cover: editable.shape.cover.default('')
-})
-const assignment = z.int().positive().nullable()
-const team = z.array(z.int().positive()).max(2).refine(ids => new Set(ids).size === ids.length)
-const patch = editable.extend({
-  status: z.enum(['open', 'processing', 'done', 'cancelled']),
-  photoId: assignment,
-  videoId: assignment,
-  photoIds: team,
-  videoIds: team,
-  comment: z.string().trim().min(1).max(5000)
-}).partial().extend({ updatedAt: z.iso.datetime() })
+import { fields, request, create, patch, claim, normalize, enrich, validateRange, applyEdits, applyClaim } from '../shared/tasks.js'
 
-const claim = z.strictObject({ role: z.enum(media), take: z.boolean() })
-const request = z.strictObject({
-  text: z.string().trim().min(1).max(5000),
-  submittedAt: z.iso.datetime({ offset: true })
-    .refine(timestamp => Date.parse(timestamp) <= Date.now() + 5 * 60000).optional()
-})
+const media = ['photo','video']
 
-function normalize({ kind, archive, archives, ...data }) {
-  // Read earlier single-link rows and receipts without modifying their history.
-  const links = archives ?? (archive ? [archive] : [])
-  return {
-    endDate: '', endTime: '', classId: '', globalPin: false, ...data,
-    archives: links, archive: links[0] || ''
-  }
-}
-
+// Keep both original SQLite slots and put any further assignments in the
+// existing JSON payload. Old databases and their snapshots need no rewrite.
 function deserialize({ data, secondPhoto, secondVideo, ...columns }, comments) {
-  const values = normalize(JSON.parse(data))
-  const missing = required.filter(key => !values[key])
-  if (!values.photo && !values.video) missing.push('media')
-  return {
-    ...columns, ...values, missing, comments,
-    photoIds: [columns.photoId, secondPhoto].filter(Boolean),
-    videoIds: [columns.videoId, secondVideo].filter(Boolean)
-  }
+  const { extraPhoto = [], extraVideo = [], ...values } = JSON.parse(data)
+  return enrich({
+    ...columns, ...values, comments,
+    photoIds: [columns.photoId, secondPhoto, ...extraPhoto].filter(Boolean),
+    videoIds: [columns.videoId, secondVideo, ...extraVideo].filter(Boolean)
+  })
 }
 
 function serialize({ id, photoId, videoId, photoIds, videoIds, createdBy, missing, comments, ...values }) {
-  const [firstPhoto = null, secondPhoto = null] = photoIds ?? [photoId]
-  const [firstVideo = null, secondVideo = null] = videoIds ?? [videoId]
-  return [firstPhoto, firstVideo, secondPhoto, secondVideo, JSON.stringify(normalize(values))]
-}
-
-function validateRange({ date, time, endDate, endTime }) {
-  if (date && endDate && endDate < date) fail(400, 'invalid')
-  if ((!endDate || date === endDate) && time && endTime && endTime < time) fail(400, 'invalid')
-}
-
-function applyEdits(before, { comment, ...edits }, users) {
-  const after = { ...before, ...edits }
-  if(after.status === 'cancelled' && before.status !== 'cancelled') {
-    after.cancelledFrom = before.status === 'processing' ? 'processing' : before.photoId || before.videoId ? 'busy' : 'free'
-  } else if (after.status !== 'cancelled') delete after.cancelledFrom
-  if (edits.archive !== undefined && edits.archives === undefined) {
-    after.archives = [edits.archive, ...before.archives.slice(1)].filter(Boolean)
-  }
-  validateRange(after)
-  for (const role of media) {
-    const key = role + 'Ids'
-    const single = edits[role + 'Id']
-    if (single !== undefined || edits[key] !== undefined) {
-      if (single !== undefined && edits[key] !== undefined) fail(400, 'invalid')
-      if (single !== undefined) after[key] = single === null ? [] : [single]
-      if (!after[role] && after[key].length) fail(400, 'invalid')
-    }
-    if (!after[role]) after[key] = []
-    // Preserve historical credits. Reopening releases inactive members.
-    after[key] = after[key].filter(id => {
-      const owner = users.find(user => user.id === id)
-      if (owner?.active && owner[role]) return true
-      if (!before[key].includes(id)) fail(400, 'invalid')
-      return after.status !== 'open'
-    })
-  }
-  if (['processing', 'done'].includes(after.status) && !after.photoIds.length && !after.videoIds.length) {
-    fail(400, 'invalid')
-  }
-  return after
+  const [firstPhoto = null, secondPhoto = null, ...extraPhoto] = photoIds ?? [photoId]
+  const [firstVideo = null, secondVideo = null, ...extraVideo] = videoIds ?? [videoId]
+  return [firstPhoto, firstVideo, secondPhoto, secondVideo, JSON.stringify(normalize({ ...values, extraPhoto, extraVideo }))]
 }
 
 export function createTasks({ db, audit, rate, config, accounts, catalog, mutation, changed }) {
@@ -130,7 +36,7 @@ export function createTasks({ db, audit, rate, config, accounts, catalog, mutati
   const update = db.prepare('UPDATE tasks SET photoId=?,videoId=?,secondPhoto=?,secondVideo=?,data=? WHERE id=?')
   const append = db.prepare('INSERT INTO taskComments(taskId,at,authorId,text) VALUES(?,?,?,?)')
   const thread = db.prepare('SELECT authorId,at,text FROM taskComments WHERE taskId=? AND at<=? ORDER BY at')
-  const rows = db.prepare('SELECT * FROM tasks ORDER BY id DESC')
+  const rows = db.prepare('SELECT * FROM tasks WHERE COALESCE(data->>\'deleted\',0)=0 ORDER BY id DESC')
   const messages = db.prepare('SELECT taskId,authorId,at,text FROM taskComments ORDER BY taskId,at')
 
   function allTasks() {
@@ -164,7 +70,7 @@ export function createTasks({ db, audit, rate, config, accounts, catalog, mutati
     const now = new Date().toISOString()
     const task = {
       title: '', date: '', time: '', location: '', customer: '', contact: '',
-      photo: false, video: false, notes: '', cover: '', clarified: false,
+      photo: false, video: false, notes: '', clarified: false,
       status: 'open', archive: '', source: 'staff', createdBy: 1, photoId: null,
       videoId: null, ...input, createdAt: input.createdAt || now, updatedAt: input.updatedAt || now
     }
@@ -194,7 +100,7 @@ export function createTasks({ db, audit, rate, config, accounts, catalog, mutati
       const updated = { ...task }
       for (const role of media) {
         const key = role + 'Ids'
-        if (!user.active || !user[role]) updated[key] = task[key].filter(id => id !== user.id)
+        if (!user.active) updated[key] = task[key].filter(id => id !== user.id)
       }
       if (updated.videoIds.length !== task.videoIds.length || updated.photoIds.length !== task.photoIds.length) {
         save(task, updated, actor, 'release')
@@ -250,24 +156,18 @@ export function createTasks({ db, audit, rate, config, accounts, catalog, mutati
         const before = lookup(id)
         if (edits.updatedAt !== before.updatedAt) fail(409, 'conflict')
         catalog.checkClass(edits.classId)
-        const after = applyEdits(before, edits, accounts.allUsers())
-        return save(before, after, actor.id, edits.comment ? 'comment' : 'update', edits.comment)
+        const after = applyEdits(before, edits, accounts.allUsers(), actor)
+        return save(before, after, actor.id, edits.deleted ? 'delete' : before.deleted ? 'restore' : edits.comment ? 'comment' : 'update', edits.comment)
       })
     })
 
     app.post('/api/tasks/:id/claim', (req, res) => {
       const id = positiveId(req.params.id)
       const { role, take } = claim.parse(req.body)
-      const key = role + 'Ids'
       const actor = req.user
       respond(req, res, { role, take }, () => {
         const task = lookup(id)
-        if (!task[role] || !actor[role]) fail(403, 'forbidden')
-        if (task.status !== 'open') fail(409, 'conflict')
-        const ids = task[key]
-        if (take && (ids.length >= 2 || ids.includes(actor.id))) fail(409, 'taken')
-        if (!take && !ids.includes(actor.id)) fail(403, 'forbidden')
-        const after = { ...task, [key]: take ? [...ids, actor.id] : ids.filter(id => id !== actor.id) }
+        const after = applyClaim(task, { role, take }, actor)
         return save(task, after, actor.id, take ? 'claim' : 'release')
       })
     })
