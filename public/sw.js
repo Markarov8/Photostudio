@@ -1,7 +1,7 @@
 // The production build injects only public, versioned files. In the Vite dev
 // server this manifest is absent, so the worker leaves hot reload untouched.
 if (self.__KADR_STATIC) {
-  const { name, files } = self.__KADR_STATIC
+  const { name, files, offlinePage } = self.__KADR_STATIC
   const routes = new Set(['/', '/index.html', '/request', '/request/', '/system', '/system/'])
   self.addEventListener('install', event => event.waitUntil((async () => {
     const cache = await caches.open(name)
@@ -26,6 +26,10 @@ if (self.__KADR_STATIC) {
         if (response.status < 500) return response
       } catch { /* fall through to the installed shell */ }
     }
+    if (offlinePage) return new Response(offlinePage, { headers:{
+      'content-type':'text/html; charset=utf-8', 'cache-control':'no-store', 'referrer-policy':'no-referrer',
+      'content-security-policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'",
+    } })
     return (await caches.match('/index.html', { cacheName: name })) || Response.error()
   }
 

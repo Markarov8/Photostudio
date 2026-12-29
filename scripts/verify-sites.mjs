@@ -19,7 +19,11 @@ const server = createServer(async (req,res) => {
       method:req.method, headers, body:chunks.length ? Buffer.concat(chunks) : undefined
     }), db)
     res.writeHead(result.status,Object.fromEntries(result.headers))
-    res.end(await result.bytes())
+    if (result.headers.get('content-type')?.startsWith('text/html')) {
+      // Hosting can append request-specific HTML. It must not be cached
+      // or cause integrity checks of static assets to fail.
+      res.end((await result.text()).replace('</head>', '<meta name="test-edge" content="' + crypto.randomUUID() + '"></head>'))
+    } else res.end(await result.bytes())
   } catch (e) { console.error(e); res.writeHead(500).end() }
 })
 server.listen(0,'127.0.0.1')
@@ -71,6 +75,8 @@ try {
   const devtools = await page.context().newCDPSession(page)
   await devtools.send('Page.enable')
   await page.waitForFunction(() => !!navigator.serviceWorker.controller)
+  assert.equal(await page.locator('meta[name=test-edge]').count(),1)
+  assert.equal(await page.evaluate(async () => !!(await caches.match('/index.html'))),false)
   const manifest = await devtools.send('Page.getAppManifest')
   assert.deepEqual(manifest.errors, [])
   const meta = JSON.parse(manifest.data)
@@ -109,6 +115,7 @@ try {
   await page.reload()
   await card.waitFor()
   assert.match(await card.textContent(), /Директор/)
+  assert.equal(await page.locator('meta[name=test-edge]').count(),0)
   await page.context().setOffline(false)
   await page.reload()
   await card.waitFor()
