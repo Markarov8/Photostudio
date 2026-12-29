@@ -3,8 +3,7 @@ import {
   Camera,
   Video,
   Check,
-  Link2,
-  ArrowUpRight,
+  CalendarRange,
   TriangleAlert,
   Pencil,
   Sparkles,
@@ -17,7 +16,6 @@ import {
   stage,
   media,
   names,
-  canEdit,
   warning,
   when,
   useStudio,
@@ -29,6 +27,9 @@ import {
 } from './model'
 import { Dialog, Badges, Avatar, Cover, covers, StageLabel, PinButton, Save } from './ui'
 
+import { ClassPicker, Materials } from './Materials'
+import { TaskReminders } from './ReminderSettings'
+
 const empty: Fields = {
   title: '',
   date: '',
@@ -39,7 +40,9 @@ const empty: Fields = {
   notes: '',
   photo: true,
   video: false,
-  kind: 'report',
+  endDate: '',
+  endTime: '',
+  classId: '',
   clarified: false,
   cover: '',
 }
@@ -52,8 +55,8 @@ export const example = (t: Translate) =>
   )
 export const hint = (t: Translate) =>
   t(
-    'Укажите мероприятие, дату, время, место, своё имя и контакты. Напишите, что нужно снять — фото, видео или оба формата.',
-    'Include the event, date, time, venue, your name and contact details. Tell us if you need photos, video or both.',
+    'Укажите мероприятие, дату, время, место, своё имя, почту и/или телефоны. Напишите, что нужно снять — фото, видео или оба формата.',
+    'Include the event, date, time, venue, your name, email and/or phone numbers. Tell us if you need photos, video or both.',
   )
 function Missing({ fields }: { fields: string[] }) {
   const { t } = useStudio()
@@ -67,7 +70,7 @@ function Missing({ fields }: { fields: string[] }) {
   )
 }
 export function Editor({ task, date }: { task?: Task; date: string }) {
-  const { t, open, close, run, busy, data } = useStudio()
+  const { t, open, close, run, busy } = useStudio()
   const labels = names(t)
   const [values, set] = useState<Fields>(() =>
     task
@@ -76,7 +79,15 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
   )
   const [mode, setMode] = useState('form'),
     [text, setText] = useState('')
-  const [archive, setArchive] = useState(task?.archive || '')
+  const [range, expand] = useState(!!(task?.endDate || task?.endTime))
+  const invalidRange =
+    !!(values.date && values.endDate && values.endDate < values.date) ||
+    !!(
+      (!values.endDate || values.date === values.endDate) &&
+      values.time &&
+      values.endTime &&
+      values.endTime < values.time
+    )
   const [original] = useState(task)
   const [showCovers, toggle] = useState(!!values.cover)
   const missing: string[] = detailKeys.filter((key) => !values[key].trim())
@@ -89,17 +100,17 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
       run(async () => {
         const fields = await api<Fields>('parse', { text })
         set({ ...empty, ...fields })
+        expand(!!(fields.endDate || fields.endTime))
         setMode('form')
       })
       return
     }
+    if (invalidRange) return
     run(
       async () => {
         const payload = { ...values, clarified: !!missing.length && values.clarified }
         const patch = Object.fromEntries(
-          Object.entries({ ...payload, archive: archive.trim() }).filter(
-            ([k, v]) => original?.[k as keyof Task] !== v,
-          ),
+          Object.entries(payload).filter(([k, v]) => original?.[k as keyof Task] !== v),
         )
         const saved = await api<Task>(
           task ? 'tasks/' + task.id : 'tasks',
@@ -149,22 +160,73 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
           <>
             <div className="formGrid">
               {detailKeys.map((k) => (
-                <label key={k} className={['location', 'title'].includes(k) ? 'span2' : ''}>
-                  {labels[k]}
-                  <input
-                    maxLength={limits[k]}
-                    type={k === 'date' || k === 'time' ? k : 'text'}
-                    value={values[k]}
-                    onChange={(e) => patch({ [k]: e.target.value })}
-                    placeholder={
-                      k === 'title'
-                        ? t('Что предстоит снять?', 'What are we shooting?')
-                        : k === 'contact'
-                          ? t('Телефон, почта', 'Phone, email')
-                          : ''
-                    }
-                  />
-                </label>
+                <div className="fieldWrap" key={k}>
+                  <label key={k} className={['location', 'title'].includes(k) ? 'span2' : ''}>
+                    {labels[k]}
+                    <input
+                      aria-label={labels[k]}
+                      maxLength={limits[k]}
+                      type={k === 'date' || k === 'time' ? k : 'text'}
+                      value={values[k]}
+                      onChange={(e) => patch({ [k]: e.target.value })}
+                      placeholder={
+                        k === 'title'
+                          ? t('Что предстоит снять?', 'What are we shooting?')
+                          : k === 'contact'
+                            ? t('Телефоны, почта', 'Phones, email')
+                            : ''
+                      }
+                    />
+                  </label>
+                  {k === 'time' && (
+                    <>
+                      {!range ? (
+                        <button type="button" className="textBtn span2" onClick={() => expand(true)}>
+                          <CalendarRange />
+                          {t('Указать окончание', 'Add end date and time')}
+                        </button>
+                      ) : (
+                        <>
+                          <label>
+                            {labels.endDate}
+                            <input
+                              type="date"
+                              min={values.date}
+                              value={values.endDate}
+                              onChange={(e) => patch({ endDate: e.target.value })}
+                            />
+                          </label>
+                          <label>
+                            {labels.endTime}
+                            <input
+                              type="time"
+                              value={values.endTime}
+                              onChange={(e) => patch({ endTime: e.target.value })}
+                            />
+                          </label>
+                          <button
+                            className="textBtn span2"
+                            type="button"
+                            onClick={() => {
+                              expand(false)
+                              patch({ endTime: '', endDate: '' })
+                            }}
+                          >
+                            {t('Убрать окончание', 'Remove end')}
+                          </button>
+                          {invalidRange && (
+                            <div className="notice span2">
+                              {t(
+                                'Окончание не может быть раньше начала.',
+                                'The end cannot be earlier than the start.',
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
               ))}
               <div className="span2 row wrap">
                 {media.map((m) => (
@@ -173,11 +235,6 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
                     key={m}
                     className={'outline' + (values[m] ? ' active' : '')}
                     aria-pressed={values[m]}
-                    disabled={
-                      !!task &&
-                      (task.status !== 'open' ||
-                        (!data.me.director && ids(task, m).some((id) => id !== data.me.id)))
-                    }
                     onClick={() => patch({ [m]: !values[m] })}
                   >
                     {m === 'photo' ? <Camera /> : <Video />}
@@ -185,16 +242,8 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
                     {values[m] && <Check />}
                   </button>
                 ))}
-                <select
-                  className="grow"
-                  aria-label={t('Тип съёмки', 'Shoot type')}
-                  value={values.kind}
-                  onChange={(e) => patch({ kind: e.target.value as Fields['kind'] })}
-                >
-                  <option value="report">{labels.report}</option>
-                  <option value="documents">{labels.documents}</option>
-                </select>
               </div>
+              <ClassPicker value={values.classId} choose={(classId) => set((v) => ({ ...v, classId }))} />
               <label className="span2">
                 {labels.notes}
                 <textarea
@@ -204,19 +253,6 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
                   onChange={(e) => patch({ notes: e.target.value })}
                 />
               </label>
-              {task && (
-                <label className="span2">
-                  {t('Ссылка на архив', 'Archive URL')}
-                  <input
-                    type="url"
-                    pattern="https?://.+"
-                    maxLength={2000}
-                    value={archive}
-                    onChange={(e) => setArchive(e.target.value)}
-                    placeholder="https://…"
-                  />
-                </label>
-              )}
             </div>
             <button type="button" className="textBtn" onClick={() => toggle(!showCovers)}>
               {showCovers ? t('Скрыть обложки', 'Hide covers') : t('+ Обложка', '+ Cover')}
@@ -260,15 +296,12 @@ export function Editor({ task, date }: { task?: Task; date: string }) {
               <button type="button" onClick={back}>
                 {t('Отмена', 'Cancel')}
               </button>
-              <Save disabled={!detailKeys.some((k) => values[k].trim()) && !values.notes.trim()}>
+              <Save disabled={invalidRange || (!detailKeys.some((k) => values[k].trim()) && !values.notes.trim())}>
                 {task ? t('Сохранить', 'Save') : t('Создать съёмку', 'Create shoot')}
               </Save>
             </div>
           </>
         )}
-        <small>
-          {t('Время студии', 'Studio time')} · {data.timeZone}
-        </small>
       </form>
     </Dialog>
   )
@@ -279,6 +312,7 @@ function Assignment({ a, role }: { a: Task; role: Media }) {
     me = data.me
   const chosen = selected.includes(me.id)
   const enabled = a.status === 'open'
+  const canRemove = enabled || a.status === 'cancelled' || a.photoIds.length + a.videoIds.length > 1
   const allowed = data.users.filter((u) => u.active && u[role] && !selected.includes(u.id))
   const claim = (take: boolean) =>
     run(
@@ -291,7 +325,7 @@ function Assignment({ a, role }: { a: Task; role: Media }) {
     <div className="slot">
       <strong>
         {role === 'photo' ? <Camera /> : <Video />}
-        {names(t)[role]}
+        {data.roleNames[role] || names(t)[role]}
       </strong>
       <div className="grow stack">
         {!selected.length && <p>{t('Не назначен', 'Unassigned')}</p>}
@@ -301,26 +335,28 @@ function Assignment({ a, role }: { a: Task; role: Media }) {
             <div className="row" key={id}>
               <Avatar user={user} />
               <span className="grow">{user.name}</span>
-              {enabled && (id === me.id || me.director) && (
+              {canRemove && (
                 <button
                   disabled={busy}
                   className="textBtn"
-                  onClick={() => (id === me.id ? claim(false) : assign(selected.filter((i) => i !== id)))}
+                  onClick={() =>
+                    enabled && id === me.id ? claim(false) : assign(selected.filter((i) => i !== id))
+                  }
                 >
-                  {id === me.id ? t('Отказаться', 'Release') : t('Снять', 'Remove')}
+                  {enabled && id === me.id ? t('Отказаться', 'Release') : t('Снять', 'Remove')}
                 </button>
               )}
             </div>
           )
         })}
-        {enabled && selected.length < 2 && (
+        {selected.length < 2 && (
           <div className="row wrap">
-            {me[role] && !chosen && (
+            {enabled && me[role] && !chosen && (
               <button className="primary small" disabled={busy} onClick={() => claim(true)}>
                 {selected.length ? t('Присоединиться', 'Join') : t('Взять съёмку', 'Claim shoot')}
               </button>
             )}
-            {me.director && !!allowed.length && (
+            {!!allowed.length && (
               <select
                 value=""
                 className="grow"
@@ -347,10 +383,7 @@ function Assignment({ a, role }: { a: Task; role: Media }) {
 export function Details({ a }: { a: Task }) {
   const { data, t, today, l, open, run, busy } = useStudio()
   const [confirm, setConfirm] = useState(false)
-  const [adding, add] = useState(false)
-  const [url, setUrl] = useState(a.archive)
-  const labels = names(t),
-    edit = canEdit(a, data.me)
+  const labels = names(t)
   function change(part: Partial<Task>) {
     return run(() => api('tasks/' + a.id, { ...part, updatedAt: a.updatedAt }), t('Сохранено', 'Saved'))
   }
@@ -362,36 +395,29 @@ export function Details({ a }: { a: Task }) {
           <StageLabel value={status} />
           <div className="grow" />
           <PinButton a={a} />
-          {edit && (
-            <button className="outline small" onClick={() => open('edit', a.id)}>
-              <Pencil />
-              {t('Изменить', 'Edit')}
-            </button>
-          )}
+          <button className="outline small" onClick={() => open('edit', a.id)}>
+            <Pencil />
+            {t('Изменить', 'Edit')}
+          </button>
         </div>
         <Cover cover={a.cover} />
         <h2>{titleOf(a, t)}</h2>
         <div className="row wrap">
           <Badges a={a} />
-          <small>{labels[a.kind]}</small>
         </div>
         {!!a.missing.length && (
           <div className="stack tight">
             {warning(a) && <Missing fields={a.missing} />}
-            {edit && (
-              <button className="textBtn" disabled={busy} onClick={() => change({ clarified: !a.clarified })}>
-                {warning(a)
-                  ? t('Снять отметку об уточнении', 'Dismiss warning')
-                  : t('Вернуть отметку об уточнении', 'Restore warning')}
-              </button>
-            )}
+            <button className="textBtn" disabled={busy} onClick={() => change({ clarified: !a.clarified })}>
+              {warning(a)
+                ? t('Снять отметку об уточнении', 'Dismiss warning')
+                : t('Вернуть отметку об уточнении', 'Restore warning')}
+            </button>
           </div>
         )}
         <dl>
           <dt>{t('Когда', 'When')}</dt>
-          <dd>
-            {when(a, today, l, true)} <small>({data.timeZone})</small>
-          </dd>
+          <dd>{when(a, today, l, true)}</dd>
           {(['location', 'customer', 'contact'] as const).map((key) => (
             <div key={key}>
               <dt>{labels[key]}</dt>
@@ -410,94 +436,53 @@ export function Details({ a }: { a: Task }) {
           </section>
         )}
         {media.map((m) => a[m] && <Assignment key={m} a={a} role={m} />)}
-        <div className="row wrap">
-          {a.archive && (
-            <a className="outline" href={a.archive} target="_blank" rel="noopener noreferrer">
-              {t('Открыть архив', 'Open archive')}
-              <ArrowUpRight />
-            </a>
-          )}
-          {edit && !adding && (
-            <button
-              className="textBtn"
-              onClick={() => {
-                add(true)
-                setUrl(a.archive)
-              }}
-            >
-              <Link2 />
-              {a.archive ? t('Изменить ссылку', 'Edit link') : t('Добавить ссылку на архив', 'Add archive link')}
-            </button>
-          )}
-        </div>
-        {edit && adding && (
-          <form
-            className="row"
-            onSubmit={async (e) => {
-              e.preventDefault()
-              if (await change({ archive: url.trim() })) add(false)
-            }}
-          >
-            <input
-              aria-label={t('Ссылка на архив', 'Archive URL')}
-              type="url"
-              pattern="https?://.+"
-              placeholder="https://…"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              required
-              maxLength={2000}
-            />
-            <Save />
-          </form>
-        )}
-        {edit && (
-          <footer className="actions row wrap">
-            {confirm ? (
-              <>
-                <strong>{t('Отменить съёмку?', 'Cancel shoot?')}</strong>
-                <button className="outline" onClick={() => setConfirm(false)}>
-                  {t('Нет', 'No')}
+        <TaskReminders task={a} />
+        <Materials task={a} />
+        <footer className="actions row wrap">
+          {confirm ? (
+            <div className="confirmCancel row wrap">
+              <strong>{t('Отменить съёмку?', 'Cancel shoot?')}</strong>
+              <button className="keep" onClick={() => setConfirm(false)}>
+                {t('Нет', 'No')}
+              </button>
+              <button
+                className="danger"
+                disabled={busy}
+                onClick={() => {
+                  change({ status: 'cancelled' })
+                  setConfirm(false)
+                }}
+              >
+                {t('Да, отменить', 'Yes, cancel')}
+              </button>
+            </div>
+          ) : (
+            <>
+              {(a.status === 'open' || a.status === 'processing') && (
+                <button className="danger" onClick={() => setConfirm(true)}>
+                  {t('Отменить съёмку', 'Cancel shoot')}
                 </button>
-                <button
-                  className="danger"
-                  disabled={busy}
-                  onClick={() => {
-                    change({ status: 'cancelled' })
-                    setConfirm(false)
-                  }}
-                >
-                  {t('Да, отменить', 'Yes, cancel')}
+              )}
+              {a.status !== 'open' && (
+                <button className="outline" disabled={busy} onClick={() => change({ status: 'open' })}>
+                  {t('Вернуть в работу', 'Reopen')}
                 </button>
-              </>
-            ) : (
-              <>
-                {a.status === 'open' && (
-                  <button className="plain" onClick={() => setConfirm(true)}>
-                    {t('Отменить съёмку', 'Cancel shoot')}
-                  </button>
-                )}
-                {a.status !== 'open' && (
-                  <button className="outline" disabled={busy} onClick={() => change({ status: 'open' })}>
-                    {t('Вернуть в работу', 'Reopen')}
-                  </button>
-                )}
-                {status === 'busy' && (
-                  <button className="primary" disabled={busy} onClick={() => change({ status: 'processing' })}>
-                    <Clock3 />
-                    {t('На обработку', 'Start editing')}
-                  </button>
-                )}
-                {status === 'processing' && (
-                  <button className="primary" disabled={busy} onClick={() => change({ status: 'done' })}>
-                    <Check />
-                    {t('Завершить', 'Complete')}
-                  </button>
-                )}
-              </>
-            )}
-          </footer>
-        )}
+              )}
+              {status === 'busy' && (
+                <button className="outline" disabled={busy} onClick={() => change({ status: 'processing' })}>
+                  <Clock3 />
+                  {t('На обработку', 'Start editing')}
+                </button>
+              )}
+              {(status === 'processing' || status === 'busy') && (
+                <button className="complete small" disabled={busy} onClick={() => change({ status: 'done' })}>
+                  <Check />
+                  {t('Съёмка сдана', 'Delivered')}
+                </button>
+              )}
+            </>
+          )}
+        </footer>
       </div>
     </Dialog>
   )

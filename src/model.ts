@@ -24,11 +24,20 @@ export type Fields = {
   notes: string
   photo: boolean
   video: boolean
-  kind: 'report' | 'documents'
+  endDate: string
+  endTime: string
+  classId: string
   cover: string
   clarified: boolean
 }
+export type ShootClass = { id: string; name: string; color: string }
+export type RoleNames = Record<'director' | Media, string>
+export type Comment = { authorId: number; at: string; text: string }
 export type Task = Fields & {
+  cancelledFrom?: 'processing' | 'busy' | 'free'
+  globalPin: boolean
+  comments: Comment[]
+  archives: string[]
   id: number
   createdBy: number | null
   photoIds: number[]
@@ -42,8 +51,19 @@ export type Task = Fields & {
   missing: string[]
   status: 'open' | 'processing' | 'done' | 'cancelled'
 }
-export type Preferences = { language: Language; channel: 'push' | 'inapp' | 'off'; reminders: boolean }
+export type Preferences = {
+  language: Language
+  channel: 'push' | 'inapp' | 'off'
+  reminders: boolean
+  home: Page
+  order: Page[]
+  reminderMinutes: number[]
+  mutedKinds: string[]
+}
 export type State = {
+  classes: ShootClass[]
+  roleNames: RoleNames
+  taskReminders: Record<number, number[]>
   studioId: string
   sessionExpiresAt: number
   sync?: SyncStatus
@@ -69,7 +89,7 @@ export type Panel =
   | 'notifications'
   | 'member'
   | 'preview'
-  | 'filters'
+  | 'roles'
   | 'requestLink'
   | 'dates'
   | 'sync'
@@ -82,10 +102,18 @@ export const needs = (a: Task, m: Media) => a[m] && !owner(a, m)
 export const ids = (a: Task, m: Media): number[] =>
   a[m === 'photo' ? 'photoIds' : 'videoIds'] ?? (owner(a, m) ? [owner(a, m)!] : [])
 export const mine = (a: Task, user: User) => media.some((m) => ids(a, m).includes(user.id))
-export const stage = (a: Task): Stage =>
-  a.status !== 'open' ? a.status : media.some((m) => needs(a, m)) || (!a.photo && !a.video) ? 'free' : 'busy'
+export const stage = (a: Task): Stage => (a.status !== 'open' ? a.status : a.photoId || a.videoId ? 'busy' : 'free')
 export const warning = (a: Task) => a.missing.length > 0 && !a.clarified
-export const canEdit = (a: Task, u: User) => u.director || mine(a, u) || a.createdBy === u.id
+export const pinnedFor = (a: Task, s: State) => a.globalPin || s.pins.includes(a.id)
+export const includesDate = (a: Task, d: string) => !!a.date && a.date <= d && (a.endDate || a.date) >= d
+export const pages: Page[] = ['board', 'mine', 'calendar', 'history', 'team']
+export const defaults = {
+  home: 'board' as Page,
+  order: pages,
+  reminderMinutes: [1440, 60],
+  mutedKinds: [] as string[],
+}
+export const emptyRoles: RoleNames = { director: '', photo: '', video: '' }
 export const dayISO = (a: Date) => a.toISOString().slice(0, 10)
 export const addDays = (d: string, n: number) => dayISO(new Date(Date.parse(d) + 86400000 * n))
 export const sortByDate = (a: Task, b: Task) =>
@@ -105,8 +133,28 @@ export const dateText = (d: string, today: string, lang: Language, long = false)
     timeZone: 'UTC',
   })
 }
-export const when = (a: Task, today: string, l: Language, long = false) =>
-  dateText(a.date, today, l, long) + ' · ' + (a.time || (l === 'ru' ? 'Время не указано' : 'Time missing'))
+export function when(a: Task, today: string, l: Language, long = false) {
+  const format = (d: string) => dateText(d, today, l, long)
+  const day = format(a.date)
+  const start = a.time || (l === 'ru' ? 'Время не указано' : 'Time missing')
+  if (a.endDate && a.endDate !== a.date)
+    return day + ', ' + start + ' – ' + format(a.endDate) + (a.endTime ? ', ' + a.endTime : '')
+  return day + ', ' + start + (a.endTime ? '–' + a.endTime : '')
+}
+export const archiveLinks = (a: Task) => a.archives ?? (a.archive ? [a.archive] : [])
+export function archiveHref(value: string) {
+  const raw = value.trim()
+  if (!raw || /[\u0000-\u001f\\]/.test(raw)) return
+  const http = /^https?:\/\//i.test(raw)
+  if (!http && (!/^[^\s/:@]+\.[^\s/:@]+(?::\d+)?(?:[/?#]|$)/u.test(raw) || /^[a-z][a-z0-9+.-]*:/i.test(raw))) return
+  try {
+    const url = new URL(http ? raw : 'https://' + raw)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return
+    return url.href
+  } catch {
+    return
+  }
+}
 export const titleOf = (a: Task, t: Translate) => a.title || t('Без названия', 'Untitled')
 export const names = (t: Translate) => ({
   board: t('Все съёмки', 'All shoots'),
@@ -141,14 +189,15 @@ export const names = (t: Translate) => ({
   media: t('Формат', 'Media'),
   notes: t('Описание', 'Notes'),
   director: t('Директор', 'Director'),
-  report: t('Репортаж', 'Event'),
-  documents: t('На документы', 'ID photos'),
+  classId: t('Класс', 'Class'),
+  endDate: t('Дата окончания', 'End date'),
+  endTime: t('Время окончания', 'End time'),
 })
-export function roles(u: User, t: Translate) {
+export function roles(u: User, t: Translate, custom: RoleNames = emptyRoles) {
   return [
-    u.director && names(t).director,
-    u.photo && t('Фотограф', 'Photographer'),
-    u.video && t('Видеограф', 'Videographer'),
+    u.director && (custom.director || names(t).director),
+    u.photo && (custom.photo || t('Фотограф', 'Photographer')),
+    u.video && (custom.video || t('Видеограф', 'Videographer')),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -162,6 +211,8 @@ export function errorText(error: unknown, t: Translate) {
       'Changes could not be saved. Check free space.',
     ),
     dependency: t('Сначала разрешите конфликт в очереди.', 'Resolve the conflict in the sync queue first.'),
+    duplicate_class: t('Такой класс уже есть.', 'This class already exists.'),
+    performer: t('Сначала назначьте исполнителя.', 'Assign a team member first.'),
     invalid: t('Проверьте значения полей.', 'Please check the fields.'),
     login: t('Неверные данные для входа.', 'Incorrect login or password.'),
     forbidden: t('Недостаточно прав или неверный ключ.', 'Access denied or invalid key.'),

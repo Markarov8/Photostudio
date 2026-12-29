@@ -20,6 +20,10 @@ export function System() {
     [config, set] = useState<Settings>()
   const load = async () => set(await api<Settings>('system', undefined, key))
   const actions: Record<string, string> = {
+    create_class: t('Новый класс', 'Created class'),
+    edit_class: t('Изменение класса', 'Edited class'),
+    role_names: t('Названия ролей', 'Role names'),
+    comment: t('Комментарий', 'Comment'),
     init: t('Инициализация', 'Setup'),
     create: t('Создание съёмки', 'Created shoot'),
     update: t('Изменение съёмки', 'Edited shoot'),
@@ -101,7 +105,7 @@ export function System() {
                   />
                 </label>
                 <label>
-                  {t('Часовой пояс студии', 'Studio time zone')}
+                  {t('Часовой пояс', 'Time zone')}
                   <input
                     value={config.timeZone}
                     required

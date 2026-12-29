@@ -9,28 +9,38 @@ function QueuedItem({ item, request }: { item: Change; request: boolean }) {
   const labels = names(t)
   const id = Number(item.path.split('/')[1]) || item.body.taskId
   const task = data.tasks?.find((a) => a.id === id)
-  const action =
-    item.path === 'request'
-      ? t('Заявка', 'Request')
-      : item.path === 'tasks'
-        ? labels.create
-        : item.path === 'pins'
-          ? t('Закрепление', 'Pin')
-          : item.path === 'read'
-            ? t('Прочтение', 'Mark read')
-            : item.path === 'preferences'
-              ? labels.settings
-              : item.body.role
-                ? (item.body.take ? t('Взять', 'Claim') : t('Отказаться', 'Release')) +
-                  ' · ' +
-                  labels[item.body.role]
-                : labels.edit
+  const action = item.path.startsWith('classes')
+    ? labels.classId
+    : item.path === 'roles'
+      ? t('Названия ролей', 'Role names')
+      : item.path === 'reminders'
+        ? t('Напоминания', 'Reminders')
+        : item.path === 'request'
+          ? t('Заявка', 'Request')
+          : item.path === 'tasks'
+            ? labels.create
+            : item.path === 'pins'
+              ? t('Закрепление', 'Pin')
+              : item.path === 'read'
+                ? t('Прочтение', 'Mark read')
+                : item.path === 'preferences'
+                  ? labels.settings
+                  : item.body.role
+                    ? (item.body.take ? t('Взять', 'Claim') : t('Отказаться', 'Release')) +
+                      ' · ' +
+                      labels[item.body.role]
+                    : labels.edit
   const fields: Record<string, string> = {
     ...labels,
     photoIds: t('Фотографы', 'Photographers'),
     videoIds: t('Видеографы', 'Videographers'),
     text: t('Заявка', 'Request'),
-    kind: t('Тип съёмки', 'Shoot type'),
+    archives: t('Архивы', 'Archives'),
+    globalPin: t('Закрепить для всех', 'Pin for everyone'),
+    comment: t('Комментарий', 'Comment'),
+    minutes: t('Напоминания', 'Reminders'),
+    name: t('Название', 'Name'),
+    color: t('Цвет', 'Color'),
     cover: t('Обложка', 'Cover'),
     archive: t('Архив', 'Archive'),
     status: t('Статус', 'Status'),
@@ -38,7 +48,7 @@ function QueuedItem({ item, request }: { item: Change; request: boolean }) {
   }
   function readable(key: string, value: unknown) {
     if (key === 'status' && value === 'open') return t('Открыта', 'Open')
-    if ((key === 'status' || key === 'kind') && typeof value === 'string' && value in labels)
+    if (key === 'status' && typeof value === 'string' && value in labels)
       return labels[value as keyof typeof labels]
     if (key === 'cover' && value) {
       const index = ['campus', 'stage', 'lecture', 'sport', 'studio', 'conference'].indexOf(String(value))
@@ -47,6 +57,8 @@ function QueuedItem({ item, request }: { item: Change; request: boolean }) {
         'Campus|Stage|Lecture|Sports|Studio|Conference',
       ).split('|')[index]
     }
+    if (key === 'classId') return data.classes.find((c) => c.id === value)?.name || '—'
+    if ((key === 'archives' || key === 'minutes') && Array.isArray(value)) return value.join(', ') || '—'
     if (Array.isArray(value)) return value.map((i) => data.users.find((u) => u.id === i)?.name).join(', ') || '—'
     if (typeof value === 'boolean') return value ? t('Да', 'Yes') : t('Нет', 'No')
     return String(value ?? '') || '—'

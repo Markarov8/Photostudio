@@ -2,11 +2,6 @@ import { useEffect, useState, useRef, useCallback, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
 import {
-  LayoutGrid,
-  CalendarDays,
-  UserRound,
-  UsersRound,
-  History,
   Settings,
   Plus,
   Bell,
@@ -30,6 +25,7 @@ import {
   Context,
   errorText,
   names,
+  pinnedFor,
   roles,
   useStudio,
   todayAt,
@@ -43,11 +39,15 @@ import {
   type Language,
   type Translate,
 } from './model'
-import { Brand, Avatar, IconButton, CalendarGrid, Save } from './ui'
-import { Board, FilterDialog, DateDialog, initial } from './Board'
+import { Brand, Avatar, IconButton, Save } from './ui'
+import { Board, DateDialog, initial } from './Board'
 import { Editor, Details, hint, example } from './Shoots'
-import { Team, Profile, Member, SettingsPanel, Alerts, RequestLink } from './Accounts'
+import { Team, Profile, Member, RoleEditor, SettingsPanel, Alerts, RequestLink } from './Accounts'
 import { Queue, SyncBar } from './Sync'
+import { MiniCalendar } from './Calendar'
+import { Tabs, Upcoming } from './Navigation'
+import { noticeLabel } from './ReminderSettings'
+import './studio.css'
 import { System } from './System'
 
 function Preview() {
@@ -212,7 +212,7 @@ function Standalone({ request, language }: { request: boolean; language: () => v
 
 function Studio({ view }: { view?: View }) {
   const { data, t, l, today, open } = useStudio()
-  const [page, setPage] = useState<Page>('board'),
+  const [page, setPage] = useState<Page>(data.preferences.home || 'board'),
     [drawer, toggle] = useState(false)
   const [month, setMonth] = useState(today),
     [date, setDate] = useState('')
@@ -232,6 +232,7 @@ function Studio({ view }: { view?: View }) {
   }
   function go(p: Page) {
     setPage(p)
+    window.scrollTo(0, 0)
     reset()
     selectDate('')
     setMonth(today)
@@ -239,13 +240,6 @@ function Studio({ view }: { view?: View }) {
     expand(false)
   }
   const tools = { page, date, selectDate, month, setMonth, filter, update, reset }
-  const navigation = [
-    ['board', LayoutGrid],
-    ['mine', UserRound],
-    ['calendar', CalendarDays],
-    ['history', History],
-    ['team', UsersRound],
-  ] as const
   const sideOpen = (panel: Panel) => {
     toggle(false)
     open(panel)
@@ -253,9 +247,7 @@ function Studio({ view }: { view?: View }) {
   const panel = view?.panel
   const task = data.tasks.find((a) => a.id === view?.id)
   const unread = data.notifications.some((n) => !n.read)
-  const pinned = data.tasks.filter(
-    (a) => data.pins.includes(a.id) && a.status !== 'done' && a.status !== 'cancelled',
-  )
+  const pinned = data.tasks.filter((a) => pinnedFor(a, data) && a.status !== 'done' && a.status !== 'cancelled')
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape') {
@@ -288,21 +280,14 @@ function Studio({ view }: { view?: View }) {
       {drawer && <div className="shade" onClick={() => toggle(false)} />}
       <aside className={drawer ? 'shown' : ''}>
         <div className="row sideTop">
-          <Brand en={l === 'en'} />
+          <Brand en={l === 'en'} home={() => go(data.preferences.home || 'board')} />
           <IconButton className="mobile" title={t('Закрыть', 'Close')} onClick={() => toggle(false)}>
             <X />
           </IconButton>
         </div>
-        <nav>
-          {navigation.map(([p, Icon]) => (
-            <button key={p} aria-current={page === p ? 'page' : undefined} onClick={() => go(p)}>
-              <Icon />
-              {labels[p]}
-            </button>
-          ))}
-        </nav>
+        <Tabs page={page} go={go} />
         <div className="mini">
-          <CalendarGrid
+          <MiniCalendar
             tasks={data.tasks.filter((a) => a.status === 'open')}
             month={month}
             setMonth={setMonth}
@@ -334,7 +319,7 @@ function Studio({ view }: { view?: View }) {
           <Avatar user={data.me} size={38} />
           <div>
             <strong>{data.me.name}</strong>
-            <small>{roles(data.me, t)}</small>
+            <small>{roles(data.me, t, data.roleNames)}</small>
           </div>
           <ChevronsUpDown />
         </button>
@@ -345,6 +330,7 @@ function Studio({ view }: { view?: View }) {
             <Menu />
           </IconButton>
           <h1>{page === 'board' ? t('Съёмки', 'Shoots') : labels[page]}</h1>
+          <Upcoming />
           <div className={'search' + (searching ? ' searching' : '')}>
             <Search />
             <input
@@ -416,7 +402,7 @@ function Studio({ view }: { view?: View }) {
         {panel === 'create' && <Editor date={date} />}
         {panel === 'edit' && task && <Editor task={task} date={date} />}
         {panel === 'details' && task && <Details a={task} />}
-        {panel === 'filters' && <FilterDialog {...tools} />}
+        {panel === 'roles' && <RoleEditor />}
         {panel === 'dates' && <DateDialog {...tools} />}
         {panel === 'profile' && <Profile />}
         {panel === 'settings' && <SettingsPanel />}
@@ -468,7 +454,7 @@ function App() {
     localStorage.setItem('kadr-theme', theme)
     document.documentElement.lang = l
     localStorage.setItem('kadr-lang', l)
-    document.title = l === 'ru' ? 'Кадр · Фотостудия' : 'Kadr · Photo studio'
+    document.title = l === 'ru' ? 'Фотостудия' : 'Photo studio'
   }, [theme, l])
   useEffect(() => {
     if (!toast) return
@@ -628,7 +614,7 @@ function App() {
           >
             <Bell />
             <div>
-              <strong>{alert.kind === 'new' ? names(t).create : t('Уведомление', 'Notification')}</strong>
+              <strong>{noticeLabel(alert.kind, t)}</strong>
               <p>{data.tasks.find((a) => a.id === alert.taskId)?.title || '#' + alert.taskId}</p>
             </div>
           </button>

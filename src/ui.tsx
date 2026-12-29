@@ -1,24 +1,45 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   X,
   Camera,
   Video,
   Pin,
   PinOff,
+  UsersRound,
+  UserRound,
   TriangleAlert,
   ChevronLeft,
   ChevronRight,
   CalendarRange,
   Check,
 } from 'lucide-react'
-import { useStudio, names, stage, media, warning, dayISO, api, type User, type Task, type Stage } from './model'
+import {
+  useStudio,
+  names,
+  includesDate,
+  stage,
+  media,
+  warning,
+  dayISO,
+  api,
+  type User,
+  type Task,
+  type Stage,
+} from './model'
 
-export function Brand({ en = false }: { en?: boolean }) {
-  return (
-    <div className="brand">
+export function Brand({ en = false, home }: { en?: boolean; home?: () => void }) {
+  const content = (
+    <>
       <img src="/mark.svg" alt="" width="34" />
-      {en ? 'Kadr' : 'Кадр'}
-    </div>
+      {en ? 'Photo studio' : 'Фотостудия'}
+    </>
+  )
+  return home ? (
+    <button className="brand" type="button" onClick={home}>
+      {content}
+    </button>
+  ) : (
+    <div className="brand">{content}</div>
   )
 }
 export function IconButton({
@@ -82,9 +103,11 @@ export function Cover({ cover }: { cover: string }) {
   )
 }
 export function Badges({ a }: { a: Task }) {
-  const { t } = useStudio()
+  const { t, data } = useStudio()
+  const item = data.classes.find((c) => c.id === a.classId)
   return (
     <div className="tags">
+      {a.status === 'cancelled' && <span className="tag cancelledLabel">{names(t).cancelled}</span>}
       {media.map(
         (m) =>
           a[m] && (
@@ -93,6 +116,12 @@ export function Badges({ a }: { a: Task }) {
               {names(t)[m]}
             </span>
           ),
+      )}
+      {item && (
+        <span className="tag classTag">
+          <i style={{ background: item.color }} />
+          {item.name}
+        </span>
       )}
       {warning(a) && (
         <span className="tag warn">
@@ -113,16 +142,63 @@ export function StageLabel({ value }: { value: Stage }) {
   )
 }
 export function PinButton({ a }: { a: Task }) {
-  const { t, data, run } = useStudio(),
-    p = data.pins.includes(a.id)
+  const { t, data, run, busy } = useStudio()
+  const p = data.pins.includes(a.id)
+  const [shown, show] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!shown) return
+    function outside(e: Event) {
+      if (!ref.current?.contains(e.target as Node)) show(false)
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        show(false)
+      }
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [shown])
+  const active = p || a.globalPin
   return (
-    <IconButton
-      title={p ? t('Открепить', 'Unpin') : t('Закрепить', 'Pin')}
-      active={p}
-      onClick={() => run(() => api('pins', { taskId: a.id, pinned: !p }))}
-    >
-      {p ? <PinOff /> : <Pin />}
-    </IconButton>
+    <div ref={ref} className="pinControl">
+      <IconButton
+        title={active ? t('Открепить', 'Unpin') : t('Закрепить', 'Pin')}
+        active={active}
+        onClick={() => show(!shown)}
+      >
+        {active ? <Pin fill="currentColor" /> : <Pin />}
+      </IconButton>
+      {shown && (
+        <div className="pop stack" onClick={() => show(false)}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run(() => api('pins', { taskId: a.id, pinned: !p }))}
+          >
+            {p ? <PinOff /> : <UserRound />}
+            {p ? t('Открепить у себя', 'Unpin for me') : t('Закрепить у себя', 'Pin for me')}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run(() => api('tasks/' + a.id, { updatedAt: a.updatedAt, globalPin: !a.globalPin }))}
+          >
+            {a.globalPin ? <PinOff /> : <UsersRound />}
+            {a.globalPin
+              ? t('Открепить у всех', 'Unpin for everyone')
+              : t('Закрепить для всех', 'Pin for everyone')}
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 export function Dialog({
@@ -239,7 +315,7 @@ export function CalendarGrid({
           ))}
         {Array.from({ length: Math.ceil((days + start) / 7) * 7 }, (_, i) => {
           const date = dayISO(new Date(current.getTime() + (i - start) * 86400000))
-          const items = tasks.filter((a) => a.date === date)
+          const items = tasks.filter((a) => includesDate(a, date))
           const classes = [
             date === today ? 'today' : '',
             date === value ? 'selected' : '',

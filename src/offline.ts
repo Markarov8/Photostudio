@@ -174,6 +174,9 @@ function apply(state: State, o: Change, result?: Task) {
     } else {
       const { comment, ...edits } = b
       next = { ...a, ...edits, id }
+      if (next.status === 'cancelled' && a.status !== 'cancelled')
+        next.cancelledFrom = a.status === 'processing' ? 'processing' : a.photoId || a.videoId ? 'busy' : 'free'
+      else if (next.status !== 'cancelled') delete next.cancelledFrom
       if (comment) next.comments = [...a.comments, { text: comment, authorId: state.me.id, at: o.at }]
     }
     if (b.archive !== undefined && !b.archives)

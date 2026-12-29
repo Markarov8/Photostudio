@@ -85,6 +85,7 @@ test('offline reload, local parsing, edits, assignment and pin sync exactly once
   await d.getByLabel('Назначить · Фото').selectOption({ label: photographer.name })
   await expect(d.locator('.slot')).toContainText(photographer.name)
   await button(d, 'Закрепить').click()
+  await button(d, 'Закрепить у себя').click()
   await expect(button(d, 'Открепить')).toBeVisible()
   await button(d, 'Закрыть').click()
   await expect(pins(page, title)).toBeVisible()
@@ -139,6 +140,7 @@ test('offline reload, local parsing, edits, assignment and pin sync exactly once
   await expect(d).toHaveAccessibleName('Съёмка #' + saved.id)
   expect(await matching(request, title)).toEqual([saved])
   await button(d, 'Открепить').click()
+  await button(d, 'Открепить у себя').click()
   await expect(button(d, 'Закрепить')).toBeVisible()
 })
 

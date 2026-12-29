@@ -1,0 +1,539 @@
+.brand {
+  font-size: 20px;
+  letter-spacing: -0.04em;
+}
+.sideTop {
+  padding-inline: 7px;
+}
+aside .mini {
+  display: block;
+}
+nav button {
+  user-select: none;
+  gap: 10px;
+  padding-inline: 12px 6px;
+}
+nav .grip {
+  opacity: 0.2;
+  margin-left: auto;
+}
+.grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  color: var(--faint);
+  touch-action: none;
+  user-select: none;
+  z-index: 1;
+  min-height: 28px;
+  min-width: 16px;
+}
+.grip svg {
+  width: 16px;
+}
+nav button:hover .grip,
+.grip:hover {
+  opacity: 1;
+  color: inherit;
+}
+.dragLabel {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  pointer-events: none;
+  max-width: min(70vw, 300px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--red);
+  padding: 10px 15px;
+  border-radius: 10px;
+  box-shadow: 0 6px 26px #15223825;
+}
+.dragging {
+  opacity: 0.52;
+}
+.isMoving,
+.isMoving * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+.dragOver {
+  outline: 2px dashed var(--red);
+  outline-offset: 3px;
+  border-radius: 10px;
+  background: var(--peach);
+}
+.workspace {
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 14px 0;
+  background: var(--canvas);
+}
+.top h1 {
+  flex: 0 auto;
+}
+.upcoming,
+.total,
+.more,
+.filterBar {
+  display: flex;
+  align-items: center;
+}
+.upcoming {
+  flex: 1;
+  min-width: 0;
+  gap: clamp(10px, 1.3vw, 24px);
+}
+.total {
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: 11px;
+  color: var(--muted);
+  gap: 2px;
+  line-height: 1.15;
+  border-left: 1px solid var(--line);
+  padding-left: clamp(8px, 1.2vw, 24px);
+}
+.total b {
+  font-size: 19px;
+  color: var(--fg);
+  font-weight: 680;
+  letter-spacing: -0.04em;
+}
+.nextShoot {
+  justify-content: flex-start;
+  max-width: 302px;
+  flex: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  min-height: 48px;
+  min-width: 0;
+  padding: 5px 12px;
+  text-align: left;
+  box-shadow: var(--shadow);
+}
+.nextShoot svg {
+  color: var(--red);
+  width: 18px;
+}
+.nextShoot span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.nextShoot strong,
+.nextShoot small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nextShoot small {
+  font-size: 11.5px;
+}
+.nextShoot strong {
+  font-size: 13px;
+  font-weight: 620;
+}
+.top .search {
+  width: clamp(150px, 15vw, 276px);
+}
+.toolbar {
+  margin: 13px 0 0;
+}
+.filterBar {
+  gap: 9px;
+  flex-wrap: wrap;
+  margin: 15px 0 24px;
+}
+.filterBar select,
+.filterBar label,
+.filterBar button {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 510;
+}
+.filterBar select {
+  width: auto;
+  max-width: 180px;
+  text-overflow: ellipsis;
+  background-color: var(--surface);
+  padding: 5px 7px;
+  min-height: 34px;
+  border-radius: 9px;
+}
+.filterBar select:has(option:not(:first-child):checked),
+.filterBar button.accent,
+.filterBar label:has(:checked) {
+  color: var(--accent);
+}
+.filterBar label,
+.filterBar button {
+  gap: 6px;
+  margin-left: 5px;
+  min-height: 31px;
+}
+.filterBar svg,
+.filterBar label input {
+  width: 16px;
+  height: 16px;
+}
+.filterBar label input {
+  min-height: 16px;
+}
+.agendaDate {
+  margin: 20px 0;
+}
+.cardTop {
+  align-items: flex-start;
+}
+.cardTop > .grip {
+  margin-left: -8px;
+  opacity: 0.65;
+}
+.cardTop .tags {
+  flex: 1;
+}
+.tags {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.tag.classTag,
+.tag.cancelledLabel {
+  color: var(--muted);
+  background: var(--soft);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+.classTag i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.tag.cancelledLabel {
+  background: var(--peach);
+  color: var(--accent);
+}
+.faded:not(:hover, :focus-within) {
+  opacity: 0.55;
+}
+.pinControl,
+.menuControl {
+  position: relative;
+}
+.pinControl > .icon.active {
+  color: var(--accent);
+  background: var(--peach);
+}
+.more .pinControl svg {
+  width: 16px;
+  height: 16px;
+}
+.archiveIsland {
+  height: 28px;
+  border-radius: 9px;
+  min-width: 30px;
+  padding: 0 6px;
+  gap: 3px;
+  background: color-mix(in srgb, var(--blue-bg) 85%, transparent);
+  color: var(--blue);
+  font-size: 11px;
+}
+.archiveIsland svg {
+  transform: rotate(-45deg);
+  width: 17px;
+}
+.card footer {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.owners {
+  flex: 1 1 98px;
+}
+.owners small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--amber);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.complete {
+  background: #198060;
+  color: #fff;
+}
+.complete:not(:disabled):hover {
+  background: #12674c;
+  color: #fff;
+}
+.card .complete {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 0 9px;
+  gap: 4px;
+}
+.listCard footer {
+  justify-content: flex-end;
+}
+.dialogBody .pinControl .pop {
+  right: -55px;
+}
+.confirmCancel {
+  gap: 5px;
+}
+.confirmCancel strong {
+  width: 100%;
+  margin-bottom: 5px;
+}
+.confirmCancel .keep {
+  background: var(--soft);
+  color: var(--muted);
+  padding: 0 16px;
+  min-height: 40px;
+  border-radius: 10px;
+}
+.confirmCancel .danger,
+.confirmCancel .danger:hover {
+  background: #cc343e;
+  color: white;
+}
+.actions .confirmCancel button {
+  flex: none;
+}
+.fieldWrap {
+  display: contents;
+}
+.classPicker select {
+  flex: 1;
+  min-width: 0;
+}
+.classEditor {
+  background: var(--hover);
+  padding: 15px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: white;
+}
+.swatch[aria-pressed='true'] {
+  outline: 1px solid var(--fg);
+  outline-offset: 2px;
+}
+.materials {
+  gap: 12px;
+}
+.materials + .materials {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.materials h4 {
+  margin: 0;
+}
+.materials .comment {
+  align-items: flex-start;
+}
+.comment .pre {
+  margin-top: 5px;
+  color: var(--fg);
+}
+.archiveRow {
+  gap: 3px;
+  background: var(--hover);
+  border-radius: 10px;
+  padding: 5px 6px 5px 10px;
+}
+.archiveRow a {
+  justify-content: flex-start;
+  color: var(--blue);
+  font-size: 13px;
+}
+.comment,
+.archiveRow,
+.slot strong {
+  overflow-wrap: anywhere;
+}
+.slot select {
+  min-width: 110px;
+}
+.slot .row {
+  flex-wrap: wrap;
+}
+@media (pointer: coarse) {
+  .grip,
+  nav .grip {
+    min-width: 26px;
+    opacity: 0.8;
+  }
+  .cardTop > .grip {
+    margin-left: -9px;
+  }
+}
+@media (max-width: 1250px) {
+  .top {
+    gap: 10px;
+  }
+  .top h1 {
+    font-size: 26px;
+  }
+  .top .search {
+    width: 160px;
+  }
+  .nextShoot {
+    padding-inline: 9px;
+    gap: 6px;
+  }
+}
+@media (max-width: 1100px) {
+  .top .search {
+    width: 132px;
+  }
+  .top .create {
+    padding-inline: 10px;
+  }
+  .total {
+    padding-left: 8px;
+  }
+}
+@media (max-width: 900px) {
+  .top h1 {
+    font-size: 23px;
+  }
+  .top .search {
+    width: 126px;
+  }
+}
+@media (max-width: 840px) {
+  .top .search.searching {
+    width: 100%;
+    top: 10px;
+  }
+  .top {
+    flex-wrap: wrap;
+    padding: 9px 0;
+  }
+  .top h1 {
+    flex: 1;
+  }
+  .upcoming {
+    order: 10;
+    flex-basis: 100%;
+  }
+  .total {
+    border: 0;
+    padding: 0 6px;
+  }
+  .nextShoot {
+    max-width: none;
+    min-height: 41px;
+    padding: 4px 10px;
+  }
+  .nextShoot small {
+    font-size: 11px;
+  }
+  .nextShoot strong {
+    font-size: 12px;
+  }
+}
+@media (max-width: 620px) {
+  .toolbar {
+    margin-top: 5px;
+  }
+  .filterBar {
+    gap: 6px;
+    margin: 12px 0 17px;
+  }
+  .filterBar select {
+    flex: 1 1 43%;
+    max-width: 100%;
+    min-width: 0;
+    font-size: 12.5px;
+  }
+  .filterBar label,
+  .filterBar button {
+    margin-left: 0;
+    font-size: 12px;
+  }
+  .filterBar label {
+    margin-right: auto;
+  }
+  .classPicker .row {
+    gap: 6px;
+  }
+  .classPicker .outline {
+    font-size: 12px;
+    padding-inline: 7px;
+  }
+  .listCard .more {
+    grid-row: 1;
+  }
+  .top .create {
+    padding: 0;
+  }
+}
+@media (max-width: 385px) {
+  .top {
+    gap: 6px;
+  }
+  .top h1 {
+    font-size: 20px;
+  }
+  .filterBar button,
+  .filterBar label {
+    gap: 4px;
+    font-size: 11.5px;
+  }
+  .actions .confirmCancel button {
+    width: auto;
+  }
+  .dialogBody .pinControl .pop {
+    right: -88px;
+  }
+}
+.mobileDrop {
+  display: none;
+}
+@media (max-width: 840px) {
+  .columns:has(.dragging) .mobileDrop {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+    position: fixed;
+    top: max(env(safe-area-inset-top), 8px);
+    left: 6px;
+    right: 6px;
+    z-index: 6;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    padding: 10px;
+    border-radius: 12px;
+    box-shadow: 0 6px 26px #15223825;
+  }
+  .mobileDrop > div {
+    border: 1px solid var(--line);
+    display: flex;
+    justify-content: center;
+    text-align: center;
+    min-height: 64px;
+    border-radius: 8px;
+  }
+  .mobileDrop .stage {
+    font-size: 11.5px;
+  }
+  .mobileDrop .stage:before {
+    display: none;
+  }
+}

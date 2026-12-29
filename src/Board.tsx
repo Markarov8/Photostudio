@@ -5,13 +5,12 @@ import {
   MapPin,
   UserRoundPlus,
   Pin,
-  PinOff,
+  GripVertical,
   Pencil,
   ChevronDown,
   PanelsTopLeft,
   Columns3,
   List,
-  SlidersHorizontal,
   Plus,
   Clock3,
   Check,
@@ -26,7 +25,10 @@ import {
   stages,
   media,
   needs,
-  canEdit,
+  archiveHref,
+  archiveLinks,
+  pinnedFor,
+  includesDate,
   mine,
   warning,
   names,
@@ -39,15 +41,22 @@ import {
   type Page,
   type Stage,
 } from './model'
-import { Avatar, Badges, Cover, IconButton, StageLabel, Dialog, CalendarGrid, Empty } from './ui'
+import { beginMove } from './drag'
+import { BigCalendar } from './Calendar'
+import { PinButton, Avatar, Badges, Cover, IconButton, StageLabel, Dialog, CalendarGrid, Empty } from './ui'
 
 function Owners({ a }: { a: Task }) {
   const { data, t } = useStudio()
   const users = data.users.filter((u) => mine(a, u))
-  const free = stage(a) === 'free'
-  const who = needs(a, 'photo')
-    ? t('Нужен фотограф', 'Photographer needed')
-    : t('Нужен видеограф', 'Videographer needed')
+  const missing = media.find((m) => needs(a, m))
+  const who =
+    missing && a.status === 'open'
+      ? data.roleNames[missing]
+        ? t('Нужен специалист · ', 'Needed · ') + data.roleNames[missing]
+        : missing === 'photo'
+          ? t('Нужен фотограф', 'Photographer needed')
+          : t('Нужен видеограф', 'Videographer needed')
+      : ''
   const compact = users.map((u) => u.name.split(' ')[0]).join(', ')
   return (
     <div className="owners">
@@ -61,13 +70,14 @@ function Owners({ a }: { a: Task }) {
         )}
       </span>
       <span>
-        {!users.length ? t('Не назначен', 'Unassigned') : free ? who : users.length === 1 ? users[0].name : compact}
+        {!users.length ? t('Не назначен', 'Unassigned') : users.length === 1 ? users[0].name : compact}
+        {!!users.length && who && <small>{who}</small>}
       </span>
     </div>
   )
 }
 function CardMenu({ a }: { a: Task }) {
-  const { t, data, run, open } = useStudio()
+  const { t, run, open } = useStudio()
   const [shown, show] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -87,9 +97,9 @@ function CardMenu({ a }: { a: Task }) {
       document.removeEventListener('keydown', escape)
     }
   }, [shown])
-  const p = data.pins.includes(a.id)
+
   return (
-    <div className="more" ref={ref}>
+    <div className="menuControl" ref={ref}>
       <IconButton title={t('Действия', 'Actions')} onClick={() => show(!shown)}>
         <MoreHorizontal />
       </IconButton>
@@ -99,29 +109,23 @@ function CardMenu({ a }: { a: Task }) {
             <PanelsTopLeft />
             {t('Открыть', 'Open')}
           </button>
-          {canEdit(a, data.me) && (
-            <button onClick={() => open('edit', a.id)}>
-              <Pencil />
-              {t('Изменить', 'Edit')}
-            </button>
-          )}
-          <button onClick={() => run(() => api('pins', { taskId: a.id, pinned: !p }))}>
-            {p ? <PinOff /> : <Pin />}
-            {p ? t('Открепить', 'Unpin') : t('Закрепить', 'Pin')}
+          <button onClick={() => open('edit', a.id)}>
+            <Pencil />
+            {t('Изменить', 'Edit')}
           </button>
-          {canEdit(a, data.me) && ['busy', 'processing'].includes(stage(a)) && (
+          {stage(a) === 'busy' && (
             <button
               onClick={() =>
                 run(() =>
                   api('tasks/' + a.id, {
                     updatedAt: a.updatedAt,
-                    status: a.status === 'open' ? 'processing' : 'done',
+                    status: 'processing',
                   }),
                 )
               }
             >
-              {a.status === 'open' ? <Clock3 /> : <Check />}
-              {a.status === 'open' ? t('На обработку', 'Start editing') : t('Завершить', 'Complete')}
+              <Clock3 />
+              {t('На обработку', 'Start editing')}
             </button>
           )}
         </div>
@@ -129,10 +133,55 @@ function CardMenu({ a }: { a: Task }) {
     </div>
   )
 }
+function ArchiveIcon({ a }: { a: Task }) {
+  const { t, open } = useStudio()
+  const links = archiveLinks(a)
+  if (!links.length) return null
+  const href = links.length === 1 && archiveHref(links[0])
+  const label = t('Архив', 'Archive')
+  return href ? (
+    <a
+      className="archiveIsland"
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      title={label}
+    >
+      <Link2 />
+    </a>
+  ) : (
+    <button className="archiveIsland" title={label} aria-label={label} onClick={() => open('details', a.id)}>
+      <Link2 />
+      {links.length > 1 && links.length}
+    </button>
+  )
+}
 function Card({ a, list = false }: { a: Task; list?: boolean }) {
-  const { data, t, today, l, open, run, busy } = useStudio()
+  const { data, t, today, l, open, run, busy, notify } = useStudio()
   const available = media.filter((m) => needs(a, m) && data.me[m])
-  const free = stage(a) === 'free'
+  const current = stage(a)
+  const drag = !list && !busy && a.status !== 'cancelled'
+  function change(status: 'processing' | 'done' | 'open', clear = false) {
+    run(() =>
+      api('tasks/' + a.id, { updatedAt: a.updatedAt, status, ...(clear ? { photoIds: [], videoIds: [] } : {}) }),
+    )
+  }
+  function move(to: Stage) {
+    if (to === current) return
+    if (current === 'free') return notify(t('Сначала назначьте исполнителя', 'Assign someone first'), true)
+    if (
+      to === 'free' &&
+      !confirm(
+        t(
+          'Снять всех исполнителей и вернуть съёмку в свободные?',
+          'Remove all assignees and return this shoot to Unassigned?',
+        ),
+      )
+    )
+      return
+    change(to === 'processing' ? 'processing' : 'open', to === 'free')
+  }
   const show = () => open('details', a.id)
   const claim = () =>
     available.length === 1
@@ -142,13 +191,36 @@ function Card({ a, list = false }: { a: Task; list?: boolean }) {
         )
       : show()
   return (
-    <article className={'card' + (warning(a) ? ' warning' : '') + (list ? ' listCard' : '')}>
+    <article
+      onPointerDown={
+        drag
+          ? (e) =>
+              beginMove(e, titleOf(a, t), '[data-stage],[data-drop]', (el) =>
+                move((el.dataset.stage || el.dataset.drop) as Stage),
+              )
+          : undefined
+      }
+      className={
+        'card' +
+        (a.status === 'cancelled' ? ' faded' : '') +
+        (warning(a) ? ' warning' : '') +
+        (list ? ' listCard' : '')
+      }
+    >
       {!list && <Cover cover={a.cover} />}
       <div className="cardBody">
         <div className="cardTop">
+          {drag && (
+            <span className="grip" title={t('Перетащить в другой этап', 'Drag to a different stage')}>
+              <GripVertical />
+            </span>
+          )}
           <Badges a={a} />
-          {data.pins.includes(a.id) && <Pin className="pinMark" />}
-          <CardMenu a={a} />
+          <div className="more">
+            <ArchiveIcon a={a} />
+            <PinButton a={a} />
+            <CardMenu a={a} />
+          </div>
         </div>
         <h3>
           <button className="stretched" onClick={show}>
@@ -168,29 +240,29 @@ function Card({ a, list = false }: { a: Task; list?: boolean }) {
         {list && <StageLabel value={stage(a)} />}
         <footer>
           <Owners a={a} />
-          {free && !!available.length ? (
+          {a.status === 'open' && !!available.length ? (
             <button className="small take" onClick={claim} disabled={busy}>
               {t('Взять', 'Claim')}
             </button>
           ) : (
-            free &&
-            data.me.director && (
+            current === 'free' && (
               <button className="small assign" onClick={show}>
                 {t('Назначить', 'Assign')}
               </button>
             )
           )}
-          {a.archive && (
-            <a href={a.archive} target="_blank" rel="noopener noreferrer" title={t('Архив', 'Archive')}>
-              <Link2 />
-            </a>
+          {['busy', 'processing'].includes(current) && (
+            <button className="small complete" disabled={busy} onClick={() => change('done')}>
+              <Check />
+              {t('Съёмка сдана', 'Delivered')}
+            </button>
           )}
         </footer>
       </div>
     </article>
   )
 }
-export const initial = { format: '', person: 0, flag: false, pin: false, personal: false, stage: '' }
+export const initial = { format: '', classId: '', person: 0, flag: false, pin: false, personal: false, stage: '' }
 export type Filter = typeof initial
 type Tools = {
   page: Page
@@ -202,89 +274,85 @@ type Tools = {
   update: (s: Filter) => void
   reset: () => void
 }
-export function FilterDialog({
-  filter,
-  update,
-  page,
-  reset,
-}: {
-  filter: Filter
-  update: (f: Filter) => void
-  page: Page
-  reset: () => void
-}) {
-  const { t, data, close } = useStudio()
-  const [f, set] = useState(filter)
+function Filters({ filter: f, update, page, reset }: Pick<Tools, 'filter' | 'update' | 'page' | 'reset'>) {
+  const { t, data } = useStudio()
   const choices: Stage[] =
-    page === 'history' ? ['done', 'cancelled'] : page === 'calendar' ? [...stages, 'done'] : stages
+    page === 'history'
+      ? ['done', 'cancelled']
+      : page === 'calendar'
+        ? [...stages, 'done', 'cancelled']
+        : [...stages, 'cancelled']
   return (
-    <Dialog title={names(t).filters}>
-      <div className="stack">
-        <label>
-          {names(t).media}
-          <select value={f.format} onChange={(e) => set({ ...f, format: e.target.value })}>
-            <option value="">{t('Все форматы', 'All media')}</option>
-            {['photo', 'video', 'report', 'documents'].map((v) => (
-              <option key={v} value={v}>
-                {names(t)[v as 'photo']}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t('Этап', 'Stage')}
-          <select value={f.stage} onChange={(e) => set({ ...f, stage: e.target.value })}>
-            <option value="">{t('Все этапы', 'All stages')}</option>
-            {choices.map((v) => (
-              <option value={v} key={v}>
-                {names(t)[v]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {page !== 'mine' && (
-          <label>
-            {t('Исполнитель', 'Assignee')}
-            <select value={f.person} onChange={(e) => set({ ...f, person: +e.target.value })}>
-              <option value="0">{t('Все сотрудники', 'All team members')}</option>
-              {data.users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label className="check">
-          <input type="checkbox" checked={f.flag} onChange={(e) => set({ ...f, flag: e.target.checked })} />
-          {t('Требуют уточнения', 'Missing information')}
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={f.pin} onChange={(e) => set({ ...f, pin: e.target.checked })} />
-          {t('Только закреплённые', 'Pinned only')}
-        </label>
-        <div className="row end">
-          <button
-            className="outline"
-            onClick={() => {
-              reset()
-              close()
-            }}
-          >
-            {t('Сбросить', 'Reset')}
-          </button>
-          <button
-            className="primary"
-            onClick={() => {
-              update(f)
-              close()
-            }}
-          >
-            {t('Применить', 'Apply')}
-          </button>
-        </div>
-      </div>
-    </Dialog>
+    <section className="filterBar" aria-label={names(t).filters}>
+      <select
+        value={f.format}
+        aria-label={names(t).media}
+        onChange={(e) => update({ ...f, format: e.target.value })}
+      >
+        <option value="">{t('Все форматы', 'All media')}</option>
+        {media.map((m) => (
+          <option key={m} value={m}>
+            {names(t)[m]}
+          </option>
+        ))}
+      </select>
+      <select
+        value={f.stage}
+        aria-label={t('Этап', 'Stage')}
+        onChange={(e) => update({ ...f, stage: e.target.value })}
+      >
+        <option value="">{t('Все этапы', 'All stages')}</option>
+        {choices.map((m) => (
+          <option key={m} value={m}>
+            {names(t)[m]}
+          </option>
+        ))}
+      </select>
+      <select
+        value={f.classId}
+        aria-label={names(t).classId}
+        onChange={(e) => update({ ...f, classId: e.target.value })}
+      >
+        <option value="">{t('Все классы', 'All classes')}</option>
+        {data.classes.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      {page !== 'mine' && (
+        <select
+          value={f.person}
+          aria-label={t('Исполнитель', 'Assignee')}
+          onChange={(e) => update({ ...f, person: +e.target.value })}
+        >
+          <option value="0">{t('Все сотрудники', 'All team members')}</option>
+          {data.users.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.name}
+            </option>
+          ))}
+        </select>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={f.flag} onChange={(e) => update({ ...f, flag: e.target.checked })} />
+        {t('Требуют уточнения', 'Missing information')}
+      </label>
+      <button
+        className={'plain' + (f.pin ? ' accent' : '')}
+        aria-pressed={f.pin}
+        onClick={() => update({ ...f, pin: !f.pin })}
+      >
+        <Pin />
+        {t('Закреплённые', 'Pinned')}
+      </button>
+      {Object.values(f).some(Boolean) && (
+        <button className="plain" onClick={reset}>
+          <X />
+          {t('Сбросить', 'Reset')}
+        </button>
+      )}
+    </section>
   )
 }
 export function DateDialog({ month, setMonth, date, selectDate, page }: Tools) {
@@ -297,8 +365,10 @@ export function DateDialog({ month, setMonth, date, selectDate, page }: Tools) {
     <Dialog title={names(t).dates}>
       <div className="stack">
         <CalendarGrid
-          tasks={data.tasks.filter((a) =>
-            page === 'history' ? ['done', 'cancelled'].includes(a.status) : a.status !== 'cancelled',
+          tasks={data.tasks.filter(
+            (a) =>
+              page === 'calendar' ||
+              (page === 'history' ? ['done', 'cancelled'].includes(a.status) : a.status !== 'done'),
           )}
           month={month}
           setMonth={setMonth}
@@ -350,18 +420,20 @@ export function Board({
   const calendar = page === 'calendar',
     history = page === 'history'
   const list = calendar || history || mode === 'list'
-  const count = [f.format, f.person, f.pin, f.flag, f.stage].filter(Boolean).length
+  const count = [f.classId, f.format, f.person, f.pin, f.flag, f.stage].filter(Boolean).length
   const filtered = data.tasks.filter((a) => {
     const archived = ['done', 'cancelled'].includes(a.status)
-    if (calendar ? a.status === 'cancelled' : history !== archived) return false
+    if (!calendar && (history ? !archived : a.status === 'done')) return false
     if ((page === 'mine' || f.personal) && !mine(a, data.me)) return false
-    if (f.format && !(f.format === 'photo' ? a.photo : f.format === 'video' ? a.video : f.format === a.kind))
-      return false
+    if (f.format && !(f.format === 'photo' ? a.photo : a.video)) return false
+    if (f.classId && a.classId !== f.classId) return false
     if (f.person && !media.some((m) => ids(a, m).includes(f.person))) return false
-    if ((f.flag && !warning(a)) || (f.pin && !data.pins.includes(a.id)) || (f.stage && stage(a) !== f.stage))
-      return false
+    if ((f.flag && !warning(a)) || (f.pin && !pinnedFor(a, data)) || (f.stage && stage(a) !== f.stage)) return false
     return [
       a.title,
+      a.date,
+      a.endDate,
+      data.classes.find((c) => c.id === a.classId)?.name,
       a.notes,
       a.location,
       a.customer,
@@ -373,11 +445,9 @@ export function Board({
       .includes(search.trim().toLowerCase())
   })
   const tasks = filtered
-    .filter((a) => (date ? a.date === date : !calendar || a.date.startsWith(month.slice(0, 7))))
+    .filter((a) => (date ? includesDate(a, date) : !calendar))
     .sort(
-      (a, b) =>
-        Number(data.pins.includes(b.id)) - Number(data.pins.includes(a.id)) ||
-        (history ? -1 : 1) * sortByDate(a, b),
+      (a, b) => Number(pinnedFor(b, data)) - Number(pinnedFor(a, data)) || (history ? -1 : 1) * sortByDate(a, b),
     )
   const clear = () => {
     reset()
@@ -417,30 +487,13 @@ export function Board({
             <span>{date ? dateText(date, today, l) : t('Все даты', 'All dates')}</span>
             {date ? <X /> : <ChevronDown />}
           </button>
-          <button
-            className={'outline filters' + (count ? ' active' : '')}
-            aria-label={names(t).filters}
-            onClick={() => open('filters')}
-          >
-            <SlidersHorizontal />
-            <span>{names(t).filters}</span>
-            {!!count && <b>{count}</b>}
-          </button>
         </div>
       </div>
+      <Filters filter={f} update={update} page={page} reset={reset} />
       {calendar && (
-        <CalendarGrid
-          month={month}
-          setMonth={(d) => {
-            setMonth(d)
-            selectDate('')
-          }}
-          value={date}
-          select={selectDate}
-          large
-          tasks={filtered}
-        />
+        <BigCalendar month={month} setMonth={setMonth} value={date} select={selectDate} tasks={filtered} />
       )}
+      {calendar && date && <h3 className="agendaDate">{dateText(date, today, l, true)}</h3>}
       {list ? (
         <section className="taskList">
           {tasks.map((a) => (
@@ -449,14 +502,24 @@ export function Board({
         </section>
       ) : (
         <div className="columns">
+          <div className="mobileDrop" aria-hidden="true">
+            {stages.map((value) => (
+              <div key={value} data-drop={value}>
+                <StageLabel value={value} />
+              </div>
+            ))}
+          </div>
           {stages.map((value) => {
-            const group = tasks.filter((a) => stage(a) === value)
+            const group = tasks.filter(
+              (a) =>
+                (a.status === 'cancelled'
+                  ? (a.cancelledFrom ?? (a.photoId || a.videoId ? 'busy' : 'free'))
+                  : stage(a)) === value,
+            )
             if (value === 'processing' && !history)
-              group.sort(
-                (a, b) => Number(data.pins.includes(b.id)) - Number(data.pins.includes(a.id)) || sortByDate(b, a),
-              )
+              group.sort((a, b) => Number(pinnedFor(b, data)) - Number(pinnedFor(a, data)) || sortByDate(b, a))
             return (
-              <section key={value} className="column">
+              <section key={value} className="column" data-stage={value}>
                 <header>
                   <StageLabel value={value} />
                   <span className="count">{group.length}</span>
@@ -475,7 +538,7 @@ export function Board({
           })}
         </div>
       )}
-      {!tasks.length && (
+      {!tasks.length && (!calendar || date) && (
         <div className="noResults">
           {list && <Empty />}
           {!!count || date || search || f.personal ? (

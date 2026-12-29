@@ -15,7 +15,8 @@ import {
   ChevronRight,
   Settings,
 } from 'lucide-react'
-import { api, names, roles, useStudio, titleOf, mine, type Preferences, type User } from './model'
+import { NotificationSettings, noticeLabel } from './ReminderSettings'
+import { api, pages, names, roles, useStudio, titleOf, mine, type Preferences, type User } from './model'
 import { Avatar, Dialog, Save, Empty, IconButton } from './ui'
 
 export function Team({ search }: { search: string }) {
@@ -30,7 +31,7 @@ export function Team({ search }: { search: string }) {
               <Avatar user={u} size={48} />
               <div className="grow">
                 <h3>{u.name}</h3>
-                <p>{roles(u, t)}</p>
+                <p>{roles(u, t, data.roleNames)}</p>
               </div>
               {data.me.director && (
                 <IconButton title={t('Изменить', 'Edit') + ' · ' + u.name} onClick={() => open('member', u.id)}>
@@ -51,6 +52,12 @@ export function Team({ search }: { search: string }) {
             </div>
           </article>
         ))}
+      {data.me.director && (
+        <button className="outline addMember" onClick={() => open('roles')}>
+          <Pencil />
+          {t('Названия ролей', 'Role names')}
+        </button>
+      )}
       {data.me.director && (
         <button className="outline addMember" onClick={() => open('member')}>
           <UserPlus />
@@ -136,7 +143,7 @@ export function Member({ user }: { user?: User }) {
               disabled={fixed || ((self || !user) && key === 'active') || (self && key === 'director')}
               onChange={(e) => set({ ...values, [key]: e.target.checked })}
             />
-            {key === 'active' ? t('Аккаунт активен', 'Account active') : names(t)[key]}
+            {key === 'active' ? t('Аккаунт активен', 'Account active') : data.roleNames[key] || names(t)[key]}
           </label>
         ))}
         {fixed && (
@@ -174,7 +181,7 @@ export function Profile() {
           <div>
             <h3>{me.name}</h3>
             <p>
-              {roles(me, t)} · {me.login}
+              {roles(me, t, data.roleNames)} · {me.login}
             </p>
           </div>
         </div>
@@ -186,7 +193,7 @@ export function Profile() {
                 .filter((u) => u.active)
                 .map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} · {roles(u, t)}
+                    {u.name} · {roles(u, t, data.roleNames)}
                   </option>
                 ))}
             </select>
@@ -255,33 +262,49 @@ export function Profile() {
   )
 }
 
-async function enablePush(key: string) {
-  try {
-    if (
-      !('serviceWorker' in navigator) ||
-      !('PushManager' in window) ||
-      !key ||
-      (await Notification.requestPermission()) !== 'granted'
-    )
-      throw new Error()
-    await navigator.serviceWorker.register('/sw.js')
-    const reg = await navigator.serviceWorker.ready
-    const subscription =
-      (await reg.pushManager.getSubscription()) ||
-      (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }))
-    await api('subscribe', { subscription })
-  } catch {
-    throw new Error('push')
+export function RoleEditor() {
+  const { data, t, run, close } = useStudio()
+  const [values, set] = useState(data.roleNames)
+  const labels = {
+    director: names(t).director,
+    photo: t('Фотограф', 'Photographer'),
+    video: t('Видеограф', 'Videographer'),
   }
+  return (
+    <Dialog title={t('Названия ролей', 'Role names')}>
+      <form
+        className="stack"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          if (await run(() => api('roles', values), t('Сохранено', 'Saved'))) close()
+        }}
+      >
+        <p>
+          {t(
+            'Названия видны всей команде. Очистите поле, чтобы вернуть стандартное название. Права сотрудников сохранятся.',
+            'These names are shared with the team. Clear a field to restore its default. Permissions stay the same.',
+          )}
+        </p>
+        {(['director', 'photo', 'video'] as const).map((key) => (
+          <label key={key}>
+            {labels[key]}
+            <input
+              maxLength={50}
+              placeholder={labels[key]}
+              value={values[key]}
+              onChange={(e) => set({ ...values, [key]: e.target.value })}
+            />
+          </label>
+        ))}
+        <Save />
+      </form>
+    </Dialog>
+  )
 }
 export function SettingsPanel() {
   const { t, theme, setTheme, data, busy, run, open } = useStudio(),
     p = data.preferences
-  const save = (part: Partial<Preferences>) =>
-    run(async () => {
-      if (part.channel === 'push' && !data.pushEnabled) await enablePush(data.vapidKey)
-      await api('preferences', { ...p, ...part })
-    })
+  const save = (part: Partial<Preferences>) => run(() => api('preferences', part))
   return (
     <Dialog title={names(t).settings}>
       <div className="stack settings">
@@ -309,56 +332,20 @@ export function SettingsPanel() {
           </select>
         </label>
         <label>
-          {names(t).notifications}
+          {t('Главная вкладка', 'Home tab')}
           <select
-            value={p.channel}
+            value={p.home}
             disabled={busy}
-            onChange={(e) => save({ channel: e.target.value as Preferences['channel'] })}
+            onChange={(e) => save({ home: e.target.value as Preferences['home'] })}
           >
-            <option value="inapp">{t('В приложении', 'In app')}</option>
-            <option value="push" disabled={data.demo}>
-              {t('В приложении и push', 'In app and push')}
-            </option>
-            <option value="off">{t('Выключены', 'Off')}</option>
+            {(p.order || pages).map((page) => (
+              <option key={page} value={page}>
+                {names(t)[page]}
+              </option>
+            ))}
           </select>
         </label>
-        {p.channel === 'push' && (
-          <button
-            className="outline"
-            disabled={busy}
-            onClick={() => run(() => (data.pushEnabled ? api('unsubscribe', {}) : enablePush(data.vapidKey)))}
-          >
-            {data.pushEnabled
-              ? t('Отключить push на устройстве', 'Disconnect push on this device')
-              : t('Разрешить push на устройстве', 'Enable push on this device')}
-          </button>
-        )}
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={p.reminders}
-            disabled={p.channel === 'off' || busy}
-            onChange={(e) => save({ reminders: e.target.checked })}
-          />
-          {t('Напоминать за сутки и за час', 'Remind me one day and one hour before')}
-        </label>
-        <small>
-          {data.demo
-            ? t(
-                'В демо доступны только уведомления внутри приложения.',
-                'Only in-app alerts are available in demo mode.',
-              )
-            : t(
-                'Для push нужен HTTPS. На iPhone с iOS 16.4 или новее добавьте приложение на экран «Домой» и откройте с него.',
-                'Push requires HTTPS. On iOS 16.4 or later add this app to your Home Screen and launch it from there.',
-              )}
-        </small>
-        <small>
-          {t(
-            'Закреплённые съёмки всегда видны в уведомлениях. Срок показа системных уведомлений зависит от устройства.',
-            'Pinned shoots stay in the notification center. Your device controls system notification duration.',
-          )}
-        </small>
+        <NotificationSettings />
         <button className="outline" onClick={() => open('preview')}>
           <MonitorSmartphone />
           {names(t).preview}
@@ -369,21 +356,10 @@ export function SettingsPanel() {
 }
 export function Alerts() {
   const { data, t, l, run, open, busy } = useStudio()
-  const kinds: Record<string, string> = {
-    new: t('Новая съёмка', 'New shoot'),
-    assigned: t('Вам назначили съёмку', 'You were assigned a shoot'),
-    unassigned: t('Назначение снято', 'Assignment removed'),
-    available: t('Снова нужен исполнитель', 'Coverage needed again'),
-    covered: t('Все роли закрыты', 'All roles filled'),
-    changed: t('Изменения в карточке', 'Details changed'),
-    cancelled: t('Съёмка отменена', 'Shoot cancelled'),
-    reminder: t('Скоро съёмка', 'Upcoming shoot'),
-    unclaimed: t('Съёмка скоро, нужен исполнитель', 'Upcoming shoot needs coverage'),
-  }
   return (
     <Dialog title={names(t).notifications}>
       <div className="stack alerts">
-        {data.pins.map((id) => (
+        {[...new Set([...data.pins, ...data.tasks.filter((a) => a.globalPin).map((a) => a.id)])].map((id) => (
           <button className="pinned" key={id} onClick={() => open('details', id)}>
             <Pin />
             {titleOf(
@@ -420,7 +396,7 @@ export function Alerts() {
             >
               <Bell />
               <div className="grow">
-                <strong>{kinds[n.kind]}</strong>
+                <strong>{noticeLabel(n.kind, t)}</strong>
                 <p>{titleOf(a, t)}</p>
                 <small>
                   {new Date(n.createdAt).toLocaleString(l, { dateStyle: 'medium', timeStyle: 'short' })}

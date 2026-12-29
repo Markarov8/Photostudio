@@ -65,7 +65,7 @@ test('install precaches the complete public shell and reloads staff and intake r
     expect(navigation?.fromServiceWorker()).toBe(true)
     expect(navigation?.ok()).toBe(true)
     await expect(page.locator('#root')).not.toBeEmpty()
-    await expect(page).toHaveTitle(/Кадр · Фотостудия|Kadr · Photo studio/)
+    await expect(page).toHaveTitle(/Фотостудия|Photo studio/)
   }
 
   const result = await page.evaluate(
