@@ -8,7 +8,7 @@ import { createApp } from '../server/app.js'
 
 export const studioTask = {
   title: 'Вручение дипломов', date: '2034-05-01', time: '10:00', customer: 'Иванова',
-  contact: 'a@example.org', location: 'Зал', photo: true, video: false, kind: 'report', notes: ''
+  contact: 'a@example.org', location: 'Зал', photo: true, video: false, notes: ''
 }
 export const staffPassword = 'Very long password for test 1'
 

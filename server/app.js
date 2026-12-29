@@ -7,6 +7,7 @@ import { makeAudit, atomic, createBackupManager, dataPath, dbFile, initializeDat
 import { digest, fail, hashPassword, rateLimiter } from './security.js'
 import { createAccounts } from './users.js'
 import { createTasks } from './tasks.js'
+import { createCatalog } from './catalog.js'
 import { createNotifications } from './notifications.js'
 import { createEvents } from './events.js'
 import { createSync } from './sync.js'
@@ -95,8 +96,10 @@ export async function createApp({
   const sync = createSync(db)
   const events = createEvents(db)
   const accounts = createAccounts({ db, audit, demo, rate, secure: origin.startsWith('https://') })
+  const catalog = createCatalog({ db, audit, mutation: sync.mutation })
   const tasks = createTasks({
-    db, audit, rate, config, accounts, mutation: sync.mutation, changed: (...args) => notifications.changed(...args)
+    db, audit, rate, config, accounts, catalog, mutation: sync.mutation,
+    changed: (...args) => notifications.changed(...args)
   })
   const notifications = createNotifications({
     db, mutation: sync.mutation, allUsers: accounts.allUsers, allTasks: tasks.allTasks, timeZone, demo, send, onReminder: events.notify
@@ -108,7 +111,8 @@ export async function createApp({
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: timeZone() }).format(new Date())
     atomic(db, () => seed({
       createUser: values => accounts.createUser({ director: false, video: false, photo: false, ...values }, hash, true),
-      createTask: values => tasks.createTask(values, { fixture: true }), today
+      createTask: values => tasks.createTask(values, { fixture: true }),
+      createClass: catalog.createClass, today
     }))
   }
 
@@ -123,7 +127,7 @@ export async function createApp({
     if (!req.user) return res.json(base)
     res.json({
       ...base, sessionExpiresAt: req.sessionExpiresAt, users: accounts.allUsers(), tasks: tasks.allTasks(),
-      ...notifications.state(req.user, req.sessionId)
+      ...catalog.state(), ...notifications.state(req.user, req.sessionId)
     })
   })
   app.use('/api', events.onWrite)
@@ -133,6 +137,7 @@ export async function createApp({
   app.get('/api/events', events.subscribe)
   accounts.mountPrivate(app, tasks.releaseIneligible)
   tasks.mountPrivate(app)
+  catalog.mount(app)
   app.use('/api', notifications.routes)
   mountSystem(app, { db, backup, audit, rate, config })
   serveAssets(app)
