@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { api } from '../sites/api.js'
+import { checkCloud } from '../scripts/check-cloud.mjs'
 import { adapter, provision } from './sites-fixture.js'
 import { configuration, expiredFiles, initialize, latest, makeBackup, publicKey, restore, startCloudBackup } from '../server/cloud-backup.js'
 
@@ -151,6 +152,46 @@ test('Host attempts on startup, retries after an outage, deduplicates concurrent
   const restart=startCloudBackup(file,config)
   await restart.close()
   assert.equal(requests,2)
+})
+
+test('Health check opens the scheduled archive offline, never lets a manual copy hide an outage or corrupt file',async t=>{
+  const {file,cfg,dir,send,fetcher}=await fixture(t)
+  assert.equal(checkCloud(file).ok,false)
+  const status=join(dir,'status.json')
+  const sync=startCloudBackup(file,{fetcher})
+  const scheduled=await sync.tick()
+  await sync.close()
+  const at=Date.parse(scheduled.at)
+  const contents=readFileSync(status,'utf8')
+  const report=JSON.parse(contents)
+  const result=checkCloud(file,at+60000)
+  assert.equal(result.ok,true)
+  assert.match(result.lines.join(' '),/Событий общей команды — 0/)
+  assert.match(result.lines.join(' '),/МСК/)
+  assert.equal(readFileSync(status,'utf8'),contents)
+  assert.equal((await send('tasks',task)).status,200)
+  const manual=await makeBackup(cfg,fetcher)
+  assert.equal(manual.events,1)
+  assert.deepEqual(checkCloud(file,at+60000),result)
+  assert.equal(checkCloud(file,at+66*60000).ok,false)
+  assert.equal(checkCloud(file,at-2*60000).ok,false)
+  assert.equal(checkCloud(file,at+60*60000).ok,true)
+  writeFileSync(status,JSON.stringify({...report,ok:false,code:'HTTP_403'}))
+  const blocked=checkCloud(file)
+  assert.equal(blocked.ok,false)
+  assert.match(blocked.lines.join(' '),/403/)
+  assert.match(blocked.lines.join(' '),/Целостность/)
+  writeFileSync(status,JSON.stringify({...report,lastSuccess:{...scheduled,file:'../keys/reader.pem'}}))
+  assert.equal(checkCloud(file).ok,false)
+  writeFileSync(status,contents)
+  const original=join(dir,scheduled.file)
+  writeFileSync(original,'broken')
+  const bad=checkCloud(file)
+  assert.equal(bad.ok,false)
+  assert.match(bad.lines.join(' '),/Не удалось восстановить/)
+  assert.equal(readFileSync(original,'utf8'),'broken')
+  assert.equal(restore(join(dir,manual.file),cfg.key).events,1)
+  assert.deepEqual(readdirSync(dir).sort(),[manual.file,scheduled.file,'status.json'].sort())
 })
 
 test('Keep all recent copies and last of each UTC day for 30 days, leave unrelated files alone',()=>{
