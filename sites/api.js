@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { exportPage } from './backup.js'
 import { fail } from '../shared/errors.js'
 import { accountWrites, activity, guard, history, changePassword, limit, live, prepareMember, signIn, signOut, tokenOf } from './auth.js'
 import { guest, change, reminders, view, parse } from './studio.js'
@@ -86,6 +87,7 @@ async function execute(req, env) {
   if (!get && ['intake','state','activity'].includes(path)) fail(404, 'not_found')
   const publicView = async () => json(guest(await db.prepare('SELECT studioId,allowRequests FROM team_state WHERE id=?').bind(1).first()))
   if (get && path === 'intake') return publicView()
+  if (path === 'backup' && !get) return json(await exportPage(env, new URL(req.url).origin, await payload(req)))
   const token = await tokenOf(req)
   if (get && path === 'state' && !token) return publicView()
   const intake = path === 'request'

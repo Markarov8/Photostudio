@@ -18,11 +18,23 @@ export const server = app.listen(port, host, () => {
   console.log(`Photostudio listening on ${host}:${server.address().port}`)
 })
 
+// The cloud reader is optional and has a separate key ring and destination.
+// A failure on the remote side must not prevent the local studio starting.
+let cloud
+if (!demo && process.env.STUDIO_CLOUD_CONFIG) {
+  try {
+    const { startCloudBackup } = await import('./cloud-backup.js')
+    cloud = startCloudBackup(process.env.STUDIO_CLOUD_CONFIG)
+  } catch {
+    console.error('Cloud backup configuration unavailable')
+  }
+}
+
 let closing = false
 export function shutdown() {
   if (closing) return
   closing = true
-  server.close(async () => { await close() })
+  server.close(async () => { await Promise.all([close(), cloud?.close()]) })
   disconnect()
 }
 process.on('SIGINT', shutdown)
