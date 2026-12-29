@@ -1,11 +1,9 @@
 import { readCalendar } from './parse-calendar.js'
+import { readContacts } from './parse-contacts.js'
 
 const contactMark = '\uE000'
 const quoteMark = '\uE001'
 const quotePattern = /[«“„"]([^»“”"\n]{2,200})[»“”"]/gu
-const address = /[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+|(?<![\p{L}\d_])@[a-z\d_]{3,32}\b/giu
-const telephone = /(?<![\d./:+-])(?:(?:\+?7|8)[ -]?)?(?:\(\d{3}\)|\d{3})[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\d)|(?<!\d)\+\d{1,3}(?:[ -]?\(?\d\)?){7,12}(?!\d)/gu
-
 const fields = {
   title: 'мероприятие|событие|название(?: мероприятия)?|тема|event(?: name)?|title',
   location: 'где|место(?: проведения)?|локация|адрес|площадка|location|venue|address|where',
@@ -95,7 +93,7 @@ const eventName = new RegExp('(?<!\\p{L})' + alternatives(
 ) + '[^,.;!?\\n\\uE000]*', 'iu')
 
 const boilerplate = new RegExp(alternatives(
-  /^(?:здравств|добры|привет|доброго|спасибо|hi\b|hello|thanks|good |тел|почт|phone|email|время|дата|место|когда|заказчик|контакт|съ[её]мк|прошу|просим)/,
+  /^(?:здравств|добры|привет|доброго|спасибо|hi\b|hello|thanks|good |тел|номер|(?:моя )?почт|phone|e-?mail|время|дата|место|когда|заказчик|контакт|съ[её]мк|прошу|просим)/,
   /нуж|требу|фото|видео|photo|video|need|\brequest\b|[<>{}]/u
 ), 'iu')
 
@@ -142,13 +140,11 @@ export function readRequest(text, now, timeZone) {
   // Treat all text as data. Skipping obvious instruction-like lines is a
   // quality filter only; the fixed output fields and server ACLs enforce safety.
   const source = text.replace(/[\u0000-\u0009\u000b-\u001f\uE000\uE001]/gu, ' ')
-    .replace(/[^\S\n]+/gu, ' ').split(/\n|(?<=[!?;]) +|(?<=[.])(?<!(?<!\p{L})(?:ауд|ул|д|г|пр|каб|корп|тел|стр|ст|room|bldg|mr|mrs|ms)\.) +/iu)
+    .replace(/[^\S\n]+/gu, ' ').split(/\n|(?<=[!?;]) +|(?<=[.])(?<!(?<!\p{L})(?:ауд|ул|д|г|пр|каб|корп|тел|раб|моб|сот|гор|доб|вн|внутр|доп|служ|т|стр|ст|room|bldg|mr|mrs|ms|ext|tel)\.) +/iu)
     .filter(part => !/ignore (?:all |any )?(?:previous|prior)|игнорир\p{L}* .*инструкц|system prompt|системн\p{L}* промпт|[{}]|<script\b|\b(?:drop table|delete from)\b/iu.test(part))
     .join('\n').trim()
 
-  const contacts = new Set()
-  const mask = match => { contacts.add(match); return contactMark }
-  const masked = source.replace(address, mask).replace(telephone, mask)
+  const { masked, contact } = readContacts(source, contactMark)
 
   // The title of a concert like «9 мая» is not its scheduled date.
   // «Выставка фотографов» may only need a videographer.
@@ -177,11 +173,12 @@ export function readRequest(text, now, timeZone) {
       title: tidy(title || hints.title || readTitle(venue.rest), 200),
       date: calendar.date,
       time: calendar.time,
+      endDate: calendar.endDate || '',
+      endTime: calendar.endTime || '',
       location: tidy(location || hints.location),
       customer: tidy(customer || hints.customer, 150),
-      contact: tidy([...contacts].join(', ')) || named.contact || '',
+      contact: tidy(contact) || named.contact || '',
       photo, video,
-      kind: documents ? 'documents' : 'report',
       notes: text
     }
   }

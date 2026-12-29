@@ -76,15 +76,81 @@ function findTime(text) {
   return [match[0] + (suffix?.[0] || ''), String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0')]
 }
 
+// Only a range separator ties two dates together. Two unrelated dates in an
+// order (e.g. publication date and ceremony date) must not imply a long event.
+const separator = ' *(?:[-–—]|до|по|to|until|through) *'
+const monthName = '(?:' + months.join('|') + ')(?!\\p{L})'
+const fromDay = '(?<![\\p{L}\\d:./-])(?:с |from )?'
+const compact = new RegExp(fromDay + '(\\d{1,2})' + separator + '(\\d{1,2})' +
+  '( +' + monthName + '(?:,? +\\d{4})?|[./]\\d{1,2}(?:[./](?:\\d{4}|\\d{2}))?)(?!\\d)', 'iu')
+const compactEnglish = new RegExp(fromDay + '(' + monthName + ') +(\\d{1,2})' + separator +
+  '(\\d{1,2})(?!\\d)(,? +\\d{4})?', 'iu')
+const datePart = '(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}-\\d{1,2}-(?:\\d{4}|\\d{2})|\\d{1,2}[./]\\d{1,2}(?:[./](?:\\d{4}|\\d{2}))?|' +
+  dayMonth.source + '|' + monthDay.source + ')'
+const clockPart = '(?:в |с |at |from )?\\d{1,2}(?:[:.]\\d{2}(?: ?[ap]m)?| ?[ap]m)'
+const datePair = new RegExp(fromDay + '(?<start>' + datePart + ')(?:,? +(?<clock>' + clockPart + '))?' +
+  separator + '(?<end>' + datePart + ')(?!\\d)', 'iu')
+const clockFirst = new RegExp(fromDay + '(?<t1>' + clockPart + ') +(?<d1>' + datePart + ')' +
+  separator + '(?<t2>' + clockPart + ') +(?<d2>' + datePart + ')(?!\\d)', 'iu')
+const timePair = new RegExp('(?<![\\p{L}\\d./:])(?<start>' + clockPart + ')' +
+  separator + '(?<end>' + clockPart + ')(?![\\d\\p{L}])', 'iu')
+const hourPair = /(?<!\p{L})(?:с|from) +(?<start>\d{1,2}) *(?:по|до|to|until|[-–—]) *(?<end>\d{1,2})(?![\d\p{L}]|[./:-]\d)/iu
+
+function readDates(text, today) {
+  // Expand shared month and year only within a matched range.
+  const expanded = text.replace(compact, '$1$3 – $2$3')
+    .replace(compactEnglish, '$1 $2$4 – $1 $3$4')
+    .replace(clockFirst, '$<d1> $<t1> – $<d2> $<t2>')
+  const pair = expanded.match(datePair)
+  if (!pair) return null
+  const { start, end, clock } = pair.groups
+  const [, first] = findDate(start, today)
+  const [, last] = findDate(end, first ? new Date(first) : today)
+  if (!first && !last && timePair.test(pair[0])) return null
+  let date = first
+  // 28 Dec – 2 Jan 2030 starts in 2029 even when submitted years ahead.
+  if (first && last && !/\d{4}/u.test(start) && /\d{4}/u.test(end)) {
+    const year = Number(last.slice(0, 4)) - Number(first.slice(5) > last.slice(5))
+    date = calendarDate(+first.slice(8), +first.slice(5, 7), String(year), today)
+  }
+  return {
+    date, endDate: date && last >= date ? last : '',
+    time: clock ? readClock(clock) : '',
+    rest: expanded.replace(pair[0], '\n')
+  }
+}
+
+function readClock(part) {
+  return findTime('at ' + part.replace(/^(?:в|с|at|from) /iu, ''))[1]
+}
+
 export function readCalendar(text, now, timeZone) {
   const local = new Intl.DateTimeFormat('sv-SE', { timeZone }).format(now)
   const today = new Date(local + 'T00:00:00Z')
+  const days = readDates(text, today)
+  let rest = days?.rest ?? text
+  let endDate = days?.endDate || ''
+  let endTime = ''
+  let time = days?.time || ''
+  const hours = !time && (rest.match(timePair) || rest.match(hourPair))
+  if (hours) {
+    time = readClock(hours.groups.start)
+    endTime = readClock(hours.groups.end)
+    rest = rest.replace(hours[0], '\n')
+  }
   // Only an explicit time label or preposition distinguishes "в 10.05"
   // from a date. A dotted date with a year is never read as a time.
-  const [stamp, date] = findDate(text.replace(dottedTime, ' '), today)
-  let rest = text
+  const [stamp, date] = days ? ['', days.date] : findDate(rest.replace(dottedTime, ' '), today)
   if (stamp) rest = rest.replace(stamp, '\n').replace(/\n *(?:года|г\.)(?!\p{L})/iu, '\n')
-  const [clock, time] = findTime(rest)
-  if (clock) rest = rest.replace(clock, '\n')
-  return { date, time, rest }
+  if (!hours) {
+    const [clock, value] = findTime(rest)
+    if (clock) rest = rest.replace(clock, '\n')
+    if (time) endTime = value
+    else time = value
+  }
+  if (time && endTime && endTime < time && (!endDate || endDate === date)) {
+    if (!days && date) endDate = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10)
+    else endTime = ''
+  }
+  return { date, time, endDate, endTime, rest }
 }
