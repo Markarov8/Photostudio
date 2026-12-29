@@ -1,10 +1,16 @@
-import type { State, Task, Media, Preferences } from './model'
+import type { State, Task, Media, Preferences, ShootClass, RoleNames } from './model'
 import { parseLocal } from './parseLocal'
 
 // One durable snapshot of the last session and separate journals per account.
 // No cookies, credentials, admin key or PushSubscription are stored here.
 type Scope = 'state' | 'intake'
-type Payload = Partial<Task & Preferences> & {
+type Payload = Partial<Omit<Task, 'id'> & Preferences> & {
+  id?: number | string
+  comment?: string
+  minutes?: number[] | null
+  name?: string
+  color?: string
+} & {
   role?: Media
   throughId?: number
   take?: boolean
@@ -32,10 +38,10 @@ export type SyncStatus = {
 const fresh = (): Book => ({ items: [], aliases: {}, versions: {} })
 const journalKey = (s: State) => 'changes:' + s.studioId + ':' + (s.me?.id || 'public')
 const reference = (o: Change) =>
-  o.path === 'tasks' || o.path === 'request' ? o.localId : (o.body.taskId ?? Number(o.path.split('/')[1]))
+  o.path.startsWith('tasks/') ? Number(o.path.split('/')[1]) : (o.body.taskId ?? o.localId)
 const revision = (o: Change) => 'local-' + o.key
 const idFor = (book: Book, id: number) => book.aliases[id] ?? id
-const writable = /^(tasks(\/-?\d+(\/claim)?)?|preferences|read|pins|request)$/
+const writable = /^(tasks(\/-?\d+(\/claim)?)?|preferences|reminders|read|pins|classes(\/[\da-f-]+)?|roles|request)$/
 
 let connection: Promise<IDBDatabase> | undefined
 function database() {
@@ -118,7 +124,18 @@ function valid(s?: State): s is State {
 function apply(state: State, o: Change, result?: Task) {
   const b = o.body,
     id = reference(o)
-  if (o.path === 'preferences') state.preferences = b as Preferences
+  if (o.path === 'preferences') state.preferences = { ...state.preferences, ...(b as Partial<Preferences>) }
+  if (o.path === 'reminders') {
+    if (b.minutes == null) delete state.taskReminders[id]
+    else state.taskReminders[id] = b.minutes
+  }
+  if (o.path === 'roles') state.roleNames = b as unknown as RoleNames
+  if (o.path.startsWith('classes')) {
+    const next = { id: o.path.split('/')[1] || b.id, name: b.name, color: b.color } as ShootClass
+    const index = state.classes.findIndex((c) => c.id === next.id)
+    if (index < 0) state.classes.push(next)
+    else state.classes[index] = next
+  }
   if (o.path === 'pins') {
     state.pins = state.pins.filter((k) => k !== id)
     if (b.pinned) state.pins.unshift(id)
@@ -138,17 +155,30 @@ function apply(state: State, o: Change, result?: Task) {
       next = { ...a, [k]: b.take ? [...new Set([...a[k], me])] : a[k].filter((user) => user !== me) }
     } else if (o.path === 'tasks') {
       next = {
+        // Defaults for older queued forms must not override explicit date ranges or class selections.
+        endDate: '',
+        endTime: '',
+        classId: '',
+        globalPin: false,
+        archives: [],
         ...b,
         id,
         createdBy: state.me.id,
         createdAt: o.at,
         source: 'staff',
         status: 'open',
-        archive: '',
+        comments: [],
         photoIds: [],
         videoIds: [],
       } as Task
-    } else next = { ...a, ...b }
+    } else {
+      const { comment, ...edits } = b
+      next = { ...a, ...edits, id }
+      if (comment) next.comments = [...a.comments, { text: comment, authorId: state.me.id, at: o.at }]
+    }
+    if (b.archive !== undefined && !b.archives)
+      next.archives = [b.archive, ...(a?.archives || []).slice(1)].filter(Boolean)
+    next.archive = next.archives?.[0] || ''
     if (!next.photo) next.photoIds = []
     if (!next.video) next.videoIds = []
     next.photoId = next.photoIds[0] ?? null
@@ -162,8 +192,34 @@ function apply(state: State, o: Change, result?: Task) {
   if (i >= 0) state.tasks[i] = next
   else if (!state.tasks.some((t) => t.id === next.id)) state.tasks.unshift(next)
 }
+// Upgrade old snapshots before projecting or applying successful queued writes.
+function upgrade(state: State) {
+  if (state.me) {
+    state.classes ??= []
+    state.roleNames ??= { director: '', photo: '', video: '' }
+    state.taskReminders ??= {}
+    state.preferences = Object.assign(
+      {
+        home: 'board',
+        order: ['board', 'mine', 'calendar', 'history', 'team'],
+        reminderMinutes: [1440, 60],
+        mutedKinds: [],
+      },
+      state.preferences,
+    )
+    for (const a of state.tasks) {
+      a.comments ??= []
+      a.archives ??= a.archive ? [a.archive] : []
+      a.endDate ??= ''
+      a.endTime ??= ''
+      a.classId ??= ''
+      a.globalPin ??= false
+    }
+  }
+}
 function project(snapshot: State, book: Book, offline: boolean): State {
   const state = structuredClone(snapshot)
+  upgrade(state)
   for (const item of book.items) if (!item.error) apply(state, item)
   state.sync = { offline, items: book.items, aliases: book.aliases }
   return state
@@ -171,7 +227,7 @@ function project(snapshot: State, book: Book, offline: boolean): State {
 function remap(book: Book, item: Change) {
   const ref = reference(item)
   if (ref < 0 && book.aliases[ref]) {
-    if (item.path === 'pins') item.body.taskId = idFor(book, ref)
+    if (item.path === 'pins' || item.path === 'reminders') item.body.taskId = idFor(book, ref)
     else item.path = item.path.replace('tasks/' + ref, 'tasks/' + idFor(book, ref))
   }
   const version = item.body.updatedAt
@@ -186,6 +242,7 @@ async function drain(snapshot: State, book: Book, scope: Scope, immediate?: Chan
   let reply: Task | undefined,
     offline = false,
     applied = false
+  upgrade(snapshot)
   const blocked = new Set<number>()
   const persist = () => save({ [scope]: snapshot, [journalKey(snapshot)]: book })
   for (const o of [...book.items]) {
@@ -308,7 +365,7 @@ async function mutate(scope: Scope, path: string, body: Payload) {
     key: crypto.randomUUID(),
     localId: -Date.now(),
     at,
-    title: body.title || '',
+    title: body.title || body.name || '',
   }
   if (path === 'request') o.body.submittedAt = at
   if (path === 'read' && !o.body.id) o.body.throughId = snapshot.notifications[0]?.id ?? 0
@@ -319,11 +376,22 @@ async function mutate(scope: Scope, path: string, body: Payload) {
   const target = state.tasks?.find((a) => a.id === id)
   o.title ||= target?.title || ''
   // Prevent a stale form from overwriting an edit made in another local tab.
-  if (o.body.updatedAt?.startsWith('local-') && target?.updatedAt !== o.body.updatedAt) throw new Error('conflict')
+  if (o.body.updatedAt && target?.updatedAt !== o.body.updatedAt) throw new Error('conflict')
+  if (target && o.path === 'tasks/' + target.id) {
+    // Removing a format in the editor also removes its assignees. Reject a
+    // locally invalid stage transition before it blocks the offline queue.
+    const next = { ...target, ...o.body }
+    if (
+      (next.status === 'processing' || next.status === 'done') &&
+      !((next.photo && next.photoIds.length) || (next.video && next.videoIds.length))
+    )
+      throw new Error('performer')
+  }
   book.items.push(o)
   await save({ [key]: book })
   const { reply } = await drain(snapshot, book, scope, o)
   if (reply) return reply
+  if (o.path.startsWith('classes')) return { ...o.body, id: o.body.id || o.path.split('/')[1] }
   if (o.path === 'request') return { id: o.localId }
   if (o.path.startsWith('tasks')) return project(snapshot, book, true).tasks.find((a) => a.id === reference(o))
   return { ok: true }
